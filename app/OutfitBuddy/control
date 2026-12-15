@@ -1,0 +1,8 @@
+Package: com.outfitbuddy.app
+Name: Outfit Buddy
+Version: 0.1.0
+Architecture: iphoneos-arm
+Description: Outfit Buddy: your closet on your computer, and an outfit for any vibe.
+Maintainer: Outfit Buddy
+Author: Outfit Buddy
+Section: Utilities

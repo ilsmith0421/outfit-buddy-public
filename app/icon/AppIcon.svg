@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Outfit Buddy home screen icon, in the Lookbook look: a cream clothes hanger (#f5efe6, the app's background)
+     on the app's rust accent (#b4532a, OBAccentColor).
+     Full-bleed square, no transparency: iOS rounds the corners itself. Render with app/icon/render.sh. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <rect width="1024" height="1024" fill="#b4532a"/>
+  <g fill="none" stroke="#f5efe6" stroke-width="64" stroke-linecap="round" stroke-linejoin="round"
+     transform="translate(0 46)">
+    <path d="M 432 300 A 80 80 0 1 1 512 380 L 512 430 L 856 712 L 168 712 L 512 430"/>
+  </g>
+</svg>
