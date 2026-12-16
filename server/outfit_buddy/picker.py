@@ -10,7 +10,13 @@ pick() builds one prompt for claude.py with:
   - the style rules (STYLE_RULES): the formality the vibe wants (formality_range(): VIBE_FORMALITY for a
     preset, FORMALITY_WORDS for the user's own words, on the 1-10 tag) with every piece within two steps of the others, a
     balanced cut, one style family, materials for each other and the season, shoes setting the level and
-    a belt matching them. These are asked of Claude, not checked by the server.
+    a belt matching them. These are asked of Claude, not checked by the server, but for one rule (B13):
+    a vibe whose range tops out at DRESS_SHOES_TOP or below takes no dress shoes (dress_shoes_broken()).
+    B14: a piece above the vibe's top is sent back when the closet has one in range for that slot
+    (too_formal_broken()); a vibe topping out at DRESS_SHOES_TOP or below takes no button-down, oxford or
+    dress shirt when another shirt in range can be worn (dressy_shirt_broken()); a vibe whose range starts
+    at TEE_LOW or below has a tee in one of its three outfits (tee_broken(), with the variety rules).
+    Pants with belt loops take a belt when the closet has one (F64, belt_broken()).
 
 Pieces whose fit tag is not good are left out (leave_out()) unless no outfit is possible without them,
 and pieces whose print is not for the vibe (print_ok_for) are left out; the prompt asks Claude to
@@ -23,7 +29,8 @@ window of the slot it was worn in (also_as_broken()).
 
 Claude answers {shirt, pants, shoes, jacket (or null), why, alternates: [2 more like it]}. Every pick is
 checked with rules.check(), plus one picker rule: a jacket when the weather needs a layer or the vibe
-calls for one on a day that is not hot, and the closet has one. When any pick breaks a rule (or fewer
+calls for one on a day that is not hot, and the closet has one; and the fashion rules (fashion.py: the
+REQUIRED rules of docs/fashion-rules.md, all in the prompt as FASHION_RULES, 1-7 also checked). When any pick breaks a rule (or fewer
 than 3 different valid outfits came back), the broken rules go back to Claude and it picks again, up to
 MAX_RETRIES times. The three outfits shown together are three different looks (F50, VARIETY_NOTE asks
 for one dressed up, one everyday, one relaxed): variety_broken() sends a set back when two share shoes,
@@ -31,7 +38,12 @@ or all three shirts are one subkind, while the closet has other pieces for the v
 three outfits keep every rule is shown as it is. Else Claude's first valid main pick is shown, else the
 best valid outfit seen (the one of pieces not worn in the longest, rules.freshness_score()), with up to 2
 other valid outfits as alternates, varied ones first (varied_pick()); with none valid, pick() raises
-NoValidOutfit. Each pick is one claude.Job, which itself
+NoValidOutfit. The OPTIONAL fashion rules 11-17 (SOFT_RULES) are in the prompt to weigh, not checked:
+Claude marks each one for every outfit (soft_marks(): met, not met or can't tell, with a short reason); a
+shown outfit missing a mark is asked again like a broken rule, within MAX_RETRIES, then shown with the
+marks it has (never an error). Of the outfits shown, the one meeting the most optional rules is the main
+pick (soft_rules.py: the server's own marks for rules 13, 15 and 16 from tags, Claude's for the rest; a
+tie keeps Claude's order). Each pick is one claude.Job, which itself
 asks once more when a reply is not usable JSON, so a pick is 1 to 6 claude runs.
 
 The user's chosen pieces (POST /outfits "with": item ids, at most one per kind) are in every outfit of the
@@ -57,7 +69,7 @@ import random
 import re
 from datetime import date, datetime, timedelta
 
-from . import app, claude, db, rules, tagging, weather
+from . import app, claude, db, fashion, rules, soft_rules, tagging, weather
 
 log = logging.getLogger("outfit_buddy.picker")
 
@@ -179,6 +191,10 @@ The vibe: {vibe}{dressy}{chosen}
 
 {style_rules}
 
+{fashion_rules}
+
+{soft_rules}
+
 Season: {season}. Weather today: {weather}
 
 Jacket: {jacket_note}
@@ -229,27 +245,66 @@ The closet (available items only; tags only):
 Reply with a JSON object with these keys:
 - "shirt", "pants", "shoes": item ids (numbers)
 - "jacket": an item id, or null for no jacket
-- "belt", "watch": an item id each, or null for none (never required)
+- "belt", "watch": an item id each, or null for none (a belt is required only with belt-loop pants, as below)
 - "why": one or two plain sentences for the user: why these go together for the vibe and the weather, \
 naming the details you used (the colors, the formality, the cut, the style, the materials, the shoes \
 and belt), e.g. "the slim navy chinos balance the relaxed flannel, and the brown boots and belt keep \
 it smart-casual\"
+{soft_reply_key}
 - "alternates": a list of {alternates} more outfits, each an object with the same keys \
-("shirt", "pants", "shoes", "jacket", "belt", "watch", "why"), each different from the main pick and from each other
+("shirt", "pants", "shoes", "jacket", "belt", "watch", "why", "soft_rules"), each different from the main pick and from each other
 
 {variety_note}"""
 
 # F50: the three outfits shown are three clearly different looks, not one look three times. Asked here,
 # and checked by variety_broken() (a set that breaks it goes back through RETRY_PROMPT).
 VARIETY_NOTE = """Three directions: make the main pick and the {alternates} alternates three clearly different \
-looks, all within the vibe's formality and the style rules: e.g. one dressed up (dress shoes or the \
-dressiest shoes in range, with a button-down, oxford or polo), one everyday (sneakers), one relaxed (built on a tee or another easy shirt). The server checks \
-two things when the closet has pieces for it: no two outfits with the same shoes, and the three shirts \
-not all the same "subkind" (not three button-downs). The user's chosen pieces are exempt: they are in every outfit."""
+looks, all within the vibe's formality and the style rules: e.g. one dressed up ({dressed_up}), one everyday \
+(sneakers), one relaxed (built on a tee or another easy shirt). \
+The server checks two things when the closet has pieces for it: no two outfits with the same shoes, and the \
+three shirts not all the same "subkind" (not three button-downs). The user's chosen pieces are exempt: they are in \
+every outfit.{relaxed}"""
+# B13: the dressed-up look's shoes. Dress shoes are named only when the vibe's range allows them (tops out
+# above DRESS_SHOES_TOP, or no range); else dress_shoes_broken() would send them back.
+# B14: nor are a button-down, oxford or polo for such a vibe: dressy_shirt_broken() sends those shirts back.
+DRESSED_UP_SHOES = "dress shoes or the dressiest shoes in range, with a button-down, oxford or polo"
+DRESSED_UP_IN_RANGE = "the dressiest pieces in range (formality {span})"
+DRESS_SHOES_TOP = 5  # a vibe whose formality range tops out here or below takes no dress shoes (B13)
+DRESS_SHOES = "dress-shoes"  # the shoes subkind (tagging.SUBKINDS)
 
 RETRY_PROMPT = """Your last picks could not all be used; these broke the server's hard rules:
 {problems}
 Pick again with these fixed: a main outfit and {alternates} alternates, all different, that keep every rule above."""
+
+# F55a: the OPTIONAL rules 11-17 of docs/fashion-rules.md. Claude weighs each one and marks it for every
+# outfit (soft_marks()); a reply missing a mark is asked again within MAX_RETRIES, then shown anyway.
+SOFT_RULES = (
+    (11, "Color wheel pairings: neutrals go with anything; complementary colors (blue and orange) only with "
+         "one of them a darker shade."),
+    (12, "The 60-30-10 split: about 60% of the outfit a base color, 30% a second color, 10% an accent."),
+    (13, "One statement piece per outfit (a bold color or pattern); the rest quiet."),
+    (14, "Light and dark contrast suits the wearer's skin tone (e.g. a dark top with light pants for pale skin). "
+         "The user's skin tone is not stored, so mark this one \"can't tell\" unless the closet or notes say it."),
+    (15, "Mix textures (knit with cotton, denim with wool) so a solid-color outfit does not look flat."),
+    (16, "Seasonal palettes: earth tones and heavy fabrics in fall and winter; light colors and linen in summer."),
+    (17, "The third piece: a jacket, overshirt or cardigan makes a plain shirt-and-pants look finished."),
+)
+SOFT_RULE_IDS = tuple(n for n, _ in SOFT_RULES)
+MARKS = ("met", "not_met", "cant_tell")
+
+SOFT_RULES_TEXT = """Optional fashion rules (weigh each of these; they make an outfit better but the required rules \
+come first, and the server does not send a pick back for one):
+%s
+Mark each optional rule for every outfit (the main pick and each alternate) in its "soft_rules": "met", \
+"not met" with a short reason, or "can't tell" with a short reason (e.g. rule 14: no skin tone is stored).""" % (
+    "\n".join("%d. %s" % rule for rule in SOFT_RULES))
+
+SOFT_REPLY_KEY = """- "soft_rules": an object with one key per optional rule ({ids}), each \
+{{"mark": "met" | "not met" | "can't tell", "reason": a few words, or null when met}}"""
+
+SOFT_RETRY_LINE = "- %s: no mark (or a \"not met\" with no reason) for optional rule%s %s"
+SOFT_RETRY_NOTE = ("Give every outfit its \"soft_rules\" marks: one for each optional rule, "
+                   "\"met\", \"not met\" or \"can't tell\".")
 
 
 class PickError(Exception):
@@ -596,13 +651,21 @@ def jacket_note(vibe, weather_target, have_jacket):
     return "optional: add one only if it suits the vibe and keeps the warmth in range, else null."
 
 
-BELT_NOTE = ("add a belt when the pants take one (belt loops: jeans, chinos, dress pants; not sweatpants "
-             "or joggers) and it goes with the shoes: brown leather with brown shoes, black with black")
+# F64: pants subkinds (tagging.SUBKINDS) with belt loops. With one of these, and a belt in the closet that
+# can be worn today, the outfit needs a belt (belt_broken()). Not joggers, sweatpants, track-pants,
+# athletic-shorts or swim-trunks, nor the unclear plain shorts and linen-pants.
+BELT_LOOP_PANTS = ("jeans", "chinos", "dress-pants", "trousers", "pleated-trousers", "khakis", "cargo",
+                   "corduroys", "carpenter", "cargo-shorts", "chino-shorts")
+BELT_NOTE = ("a belt is required when the pants have belt loops (subkind %s): an outfit with those pants and "
+             "no belt is sent back; none is needed with joggers, sweatpants, track pants, athletic shorts or "
+             "swim trunks. The belt goes with the shoes: brown leather with brown shoes, black with black"
+             % ", ".join(BELT_LOOP_PANTS))
 WATCH_NOTE = "add a watch when it suits the vibe (a dress watch for dressy vibes, a sports watch for the gym)"
 
 
 def accessory_note(items):
-    """The prompt's belt and watch line: never required; which ones the closet has."""
+    """The prompt's belt and watch line: which ones the closet has; a belt is required with belt-loop
+    pants when the closet has one (BELT_NOTE), the watch never."""
     kinds = {item["kind"] for item in items if item.get("status", "available") == "available"}
     parts = [note for kind, note in (("belt", BELT_NOTE), ("watch", WATCH_NOTE)) if kind in kinds]
     missing = [kind for kind in tagging.ACCESSORY_KINDS if kind not in kinds]
@@ -610,7 +673,29 @@ def accessory_note(items):
     if missing:
         text += ("; " if text else "") + "no %s is available, so set %s to null" % (
             " or ".join(missing), " and ".join('"%s"' % k for k in missing))
+    if "belt" in kinds:
+        return text + (". The watch is optional, and so is the belt with pants that have no belt loops: "
+                       "null is fine there.")
     return text + ". Both are optional: null is always fine, and an outfit without them is never sent back."
+
+
+def belt_broken(outfit, items, wearable=None, chosen=()):
+    """The belt rule (F64): pants with belt loops (BELT_LOOP_PANTS) take a belt when the closet has an
+    available belt that can be worn today (wearable: ids; None counts every available item; the user's chosen
+    belt always counts). The user's chosen pants are not exempt. Returns broken-rule dicts (rule "needs_belt")."""
+    pants_id = outfit.get("pants")
+    if outfit.get("belt") is not None or not _is_id(pants_id):
+        return []
+    pants = next((i for i in items if i["id"] == pants_id), None)
+    sub = _subkind(pants)
+    if sub not in BELT_LOOP_PANTS:
+        return []
+    if not any(i.get("status", "available") == "available" and db.fits_slot(i, "belt")
+               and (wearable is None or i["id"] in wearable or i["id"] in set(chosen)) for i in items):
+        return []
+    return [{"rule": "needs_belt", "kind": "belt", "item": None,
+             "message": "pants %d are %s, which have belt loops: add a belt that goes with the shoes"
+                        % (pants_id, sub)}]
 
 
 def dislikes_text(dislikes, disliked_pairs=None):
@@ -684,6 +769,9 @@ def build_prompt(vibe, items, wears, settings, saved, weather_target, likes=(), 
         chosen=("\n\n" + chosen_note) if chosen_note else "",
         color_rules=COLOR_RULES,
         style_rules=STYLE_RULES.format(formality=formality_text(vibe)),
+        fashion_rules=fashion.FASHION_RULES,
+        soft_rules=SOFT_RULES_TEXT,
+        soft_reply_key=SOFT_REPLY_KEY.format(ids=", ".join('"%d"' % n for n in SOFT_RULE_IDS)),
         season=season_of(today),
         weather=weather_text(weather_target),
         jacket_note=note,
@@ -698,7 +786,7 @@ def build_prompt(vibe, items, wears, settings, saved, weather_target, likes=(), 
         saved=saved_lines(saved),
         closet=json.dumps(shuffled_closet(closet), indent=None),
         alternates=ALTERNATES,
-        variety_note=VARIETY_NOTE.format(alternates=ALTERNATES),
+        variety_note=variety_note(vibe),
     )
 
 
@@ -732,6 +820,67 @@ def check_reply(reply):
         read_outfit(alt)
 
 
+def _mark_word(text):
+    """One of MARKS from Claude's words for a mark ("met", "not met", "can't tell", ...); None otherwise."""
+    if not isinstance(text, str):
+        return None
+    word = " ".join(text.lower().replace("_", " ").replace("-", " ").replace("'", "").replace("’", "").split())
+    if word in ("met", "yes", "kept"):
+        return "met"
+    if word in ("not met", "unmet", "no", "broken"):
+        return "not_met"
+    if word in ("cant tell", "cannot tell", "can not tell", "unknown", "unsure", "n/a", "na"):
+        return "cant_tell"
+    return None
+
+
+def _one_mark(value):
+    """{"mark", "reason"} from one rule's value: {"mark", "reason"} or a string like "not met: too bright";
+    None when it names no mark."""
+    reason = None
+    if isinstance(value, dict):
+        mark, reason = value.get("mark"), value.get("reason")
+    elif isinstance(value, str):
+        mark, _, rest = value.partition(":")
+        reason = rest
+    else:
+        return None
+    mark = _mark_word(mark)
+    if mark is None:
+        return None
+    reason = " ".join(reason.split()) if isinstance(reason, str) else ""
+    return {"mark": mark, "reason": reason or None}
+
+
+def soft_marks(obj):
+    """{rule number: {"mark", "reason"}} for the optional rules (SOFT_RULES) one outfit object marks; a rule
+    with no usable mark is missing. Never raises: a reply without marks is still a pick."""
+    raw = obj.get("soft_rules") if isinstance(obj, dict) else None
+    if isinstance(raw, list):  # [{"rule": 11, "mark": ..., "reason": ...}, ...]
+        raw = {str(r.get("rule")): r for r in raw if isinstance(r, dict)}
+    if not isinstance(raw, dict):
+        return {}
+    marks = {}
+    for key, value in raw.items():
+        number = _as_id(key.strip().lstrip("#") if isinstance(key, str) else key)
+        if number in SOFT_RULE_IDS:
+            mark = _one_mark(value)
+            if mark:
+                marks[number] = mark
+    return marks
+
+
+def missing_marks(marks):
+    """The optional rule numbers marks has no full mark for, in order: no mark, or "not met" with no reason."""
+    return [n for n in SOFT_RULE_IDS
+            if n not in marks or (marks[n]["mark"] == "not_met" and not marks[n]["reason"])]
+
+
+def marks_list(marks):
+    """The marks as the API gives them: [{"rule", "mark", "reason"}] in rule order, marked rules only."""
+    return [dict(marks[n], rule=n) for n in SOFT_RULE_IDS if n in marks]
+
+
 def picker_broken(outfit, items, weather_target, vibe=""):
     """The picker's own rule beside rules.check(): a jacket when the weather needs a layer, or the
     vibe calls for one on a day that is not hot, and the closet has one available."""
@@ -740,6 +889,172 @@ def picker_broken(outfit, items, weather_target, vibe=""):
     if have_jacket and outfit.get("jacket") is None and why:
         return [{"rule": "needs_jacket", "kind": "jacket", "item": None, "message": why + ": add a jacket"}]
     return []
+
+
+# No dress shoes for a vibe whose formality tops out at DRESS_SHOES_TOP or below (B13)
+
+def no_dress_shoes_range(vibe):
+    """The vibe's formality range when it takes no dress shoes (tops out at DRESS_SHOES_TOP or below:
+    laid-back, lounge, outdoors, gym, athletic, hike), else None."""
+    level = formality_range(vibe)
+    return level if level is not None and level[1] <= DRESS_SHOES_TOP else None
+
+
+def _formality(item):
+    value = ((item or {}).get("tags") or {}).get("formality")
+    return value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+
+def _is_dress_shoes(item, level):
+    """Shoes too dressy for the range: subkind dress-shoes, or formality above the range's top."""
+    formality = _formality(item)
+    return _subkind(item) == DRESS_SHOES or (formality is not None and formality > level[1])
+
+
+def variety_note(vibe):
+    """VARIETY_NOTE for the vibe: the dressed-up look names dress shoes only when the range allows them."""
+    level = no_dress_shoes_range(vibe)
+    if level is None:
+        dressed_up = DRESSED_UP_SHOES
+    else:
+        low, high = level
+        dressed_up = DRESSED_UP_IN_RANGE.format(span="%d" % low if low == high else "%d-%d" % (low, high))
+    return VARIETY_NOTE.format(alternates=ALTERNATES, dressed_up=dressed_up, relaxed=relaxed_text(vibe))
+
+
+def dress_shoes_broken(outfit, items, vibe, wearable=None, chosen=()):
+    """The no-dress-shoes rule: for a vibe whose range tops out at DRESS_SHOES_TOP or below, the outfit's
+    shoes are not dress shoes (_is_dress_shoes()). The user's chosen shoes are exempt, and so is a closet with
+    no shoes in range (not dress shoes, not below the range) that can be worn today (wearable: ids; None counts every available item),
+    so it still gets an outfit. Returns broken-rule dicts (rule "dress_shoes")."""
+    level = no_dress_shoes_range(vibe)
+    shoes_id = outfit.get("shoes")
+    if level is None or not _is_id(shoes_id) or shoes_id in set(chosen):
+        return []
+    by_id = {i["id"]: i for i in items}
+    shoes = by_id.get(shoes_id)
+    if shoes is None or not _is_dress_shoes(shoes, level):
+        return []
+
+    low, high = level
+
+    def in_range(item):  # untagged formality counts as in range, unless the subkind is dress-shoes
+        formality = _formality(item)
+        return (item.get("status", "available") == "available" and db.fits_slot(item, "shoes")
+                and (wearable is None or item["id"] in wearable) and not _is_dress_shoes(item, level)
+                and (formality is None or formality >= low))
+
+    if not any(in_range(i) for i in items):
+        return []
+    name = " ".join(vibe.lower().split())
+    name = name if name in VIBE_FORMALITY else "this vibe"
+    return [{"rule": "dress_shoes", "kind": "shoes", "item": shoes_id,
+             "message": "shoes %d are dress shoes: %s wants formality %d-%d, so pick shoes in that range"
+                        % (shoes_id, name, low, high)}]
+
+
+# Relaxed vibes stay relaxed (B14): nothing above the vibe's formality top, no button-downs for a vibe
+# topping out at DRESS_SHOES_TOP or below, and a tee in the set for a vibe whose range starts at TEE_LOW or below.
+DRESSY_SHIRTS = ("button-down", "oxford", "dress-shirt")  # shirt subkinds (tagging.SUBKINDS)
+TEE_SHIRTS = ("t-shirt", "v-neck", "long-sleeve-tee")
+TEE_LOW = 4  # a vibe whose range starts here or below has a tee in one of its three outfits
+TEE_NOTE = (" For this vibe at least one of the three outfits is built on a tee (subkind %s) when the closet has "
+            "one in range: the server checks this too, and the nicer shirts must not crowd the tees out."
+            % ", ".join(TEE_SHIRTS))
+
+
+def relaxed_text(vibe):
+    """The variety note's tee sentence (B14) for a vibe whose range starts at TEE_LOW or below, else ""."""
+    level = formality_range(vibe)
+    return TEE_NOTE if level is not None and level[0] <= TEE_LOW else ""
+
+
+def _vibe_name(vibe):
+    """A preset's name for a message, or "this vibe" for the user's own words."""
+    name = " ".join(vibe.lower().split())
+    return name if name in VIBE_FORMALITY else "this vibe"
+
+
+def _span(level):
+    return "%d" % level[0] if level[0] == level[1] else "%d-%d" % level
+
+
+def _in_range(item, slot, level, wearable, chosen):
+    """True when the item is available, can be worn today (wearable: ids, None counts every available item;
+    The user's chosen pieces always can), fits the slot and is in the range (untagged formality counts)."""
+    formality = _formality(item)
+    return (item.get("status", "available") == "available" and db.fits_slot(item, slot)
+            and (wearable is None or item["id"] in wearable or item["id"] in chosen)
+            and (formality is None or level[0] <= formality <= level[1]))
+
+
+def too_formal_broken(outfit, items, vibe, wearable=None, chosen=()):
+    """The formality-top rule: a piece above the vibe's range is sent back when the closet has another piece
+    in range for that slot (_in_range()). The user's chosen pieces are exempt; a vibe with no range is not checked,
+    and shoes of a vibe topping out at DRESS_SHOES_TOP or below are dress_shoes_broken()'s. Returns
+    broken-rule dicts (rule "too_formal")."""
+    level = formality_range(vibe)
+    if level is None:
+        return []
+    chosen = set(chosen)
+    by_id = {i["id"]: i for i in items}
+    out = []
+    for slot in rules.KINDS:
+        piece_id = outfit.get(slot)
+        if not _is_id(piece_id) or piece_id in chosen or (slot == "shoes" and no_dress_shoes_range(vibe)):
+            continue
+        formality = _formality(by_id.get(piece_id))
+        if formality is None or formality <= level[1]:
+            continue
+        if any(i["id"] != piece_id and _in_range(i, slot, level, wearable, chosen) for i in items):
+            out.append({"rule": "too_formal", "kind": slot, "item": piece_id,
+                        "message": "%s %d is formality %d: %s wants formality %s, so pick a %s in that range"
+                                   % (slot, piece_id, formality, _vibe_name(vibe), _span(level), slot)})
+    return out
+
+
+def dressy_shirt_broken(outfit, items, vibe, wearable=None, chosen=()):
+    """The no-button-down rule: for a vibe whose range tops out at DRESS_SHOES_TOP or below, the shirt is not
+    a DRESSY_SHIRTS subkind when another shirt in range, not one of those, can be worn. The user's chosen shirt is
+    exempt; one above the range is left to too_formal_broken(). Returns broken-rule dicts (rule "dressy_shirt")."""
+    level = no_dress_shoes_range(vibe)
+    shirt_id = outfit.get("shirt")
+    chosen = set(chosen)
+    if level is None or not _is_id(shirt_id) or shirt_id in chosen:
+        return []
+    shirt = next((i for i in items if i["id"] == shirt_id), None)
+    sub = _subkind(shirt)
+    formality = _formality(shirt)
+    if sub not in DRESSY_SHIRTS or (formality is not None and formality > level[1]):
+        return []
+    if not any(_in_range(i, "shirt", level, wearable, chosen) and _subkind(i) not in DRESSY_SHIRTS
+               for i in items):
+        return []
+    return [{"rule": "dressy_shirt", "kind": "shirt", "item": shirt_id,
+             "message": "shirt %d is a %s: %s (formality %s) takes no button-down, oxford or dress shirt, "
+                        "so pick another shirt in range" % (shirt_id, sub, _vibe_name(vibe), _span(level))}]
+
+
+def tee_broken(outfits, items, vibe, wearable=None, chosen=()):
+    """The tee rule over the outfits shown together: for a vibe whose range starts at TEE_LOW or below, a full
+    set has at least one outfit whose shirt is a TEE_SHIRTS subkind, when the closet has a tee in range that
+    can be worn today (_in_range()). A set with the user's chosen shirt is exempt. Returns broken-rule dicts
+    (rule "tee")."""
+    level = formality_range(vibe)
+    shirts = [o.get("shirt") for o in outfits]
+    chosen = set(chosen)
+    if level is None or level[0] > TEE_LOW or len(shirts) < 1 + ALTERNATES or chosen & set(shirts):
+        return []
+    by_id = {i["id"]: i for i in items}
+    if any(_subkind(by_id.get(s)) in TEE_SHIRTS for s in shirts if _is_id(s)):
+        return []
+    tees = sorted({_subkind(i) for i in items
+                   if _in_range(i, "shirt", level, wearable, chosen) and _subkind(i) in TEE_SHIRTS})
+    if not tees:
+        return []
+    return [{"rule": "tee", "kind": "shirt", "item": None,
+             "message": "none of the %d outfits is built on a tee: make at least one a tee (the closet has "
+                        "%s that suit the vibe)" % (len(shirts), ", ".join(tees))}]
 
 
 def _key(outfit):
@@ -871,15 +1186,22 @@ class Context:
         out += [b for b in also_as_broken(outfit, self.items, self.wears, self.settings, self.today)
                 if not (b["rule"] == "repeat_window" and b["item"] in self.chosen)]
         out += (picker_broken(outfit, self.items, self.weather, self.vibe)
-                + chosen_broken(outfit, self.items, self.chosen))
+                + chosen_broken(outfit, self.items, self.chosen)
+                + dress_shoes_broken(outfit, self.items, self.vibe, self.wearable, self.chosen)
+                + too_formal_broken(outfit, self.items, self.vibe, self.wearable, self.chosen)
+                + dressy_shirt_broken(outfit, self.items, self.vibe, self.wearable, self.chosen)
+                + belt_broken(outfit, self.items, self.wearable, self.chosen))
+        # The fashion rules (fashion.py, docs/fashion-rules.md 1-7); one only about the user's chosen pieces is not.
+        out += fashion.broken(outfit, slot_view(outfit, self.items), self.chosen)
         if _key(outfit) in self.not_again:
             out.append({"rule": "not_again", "kind": None, "item": None,
                         "message": "this is the outfit the user just gave feedback on: pick a different one"})
         return out
 
     def variety(self, outfits):
-        """variety_broken() for outfits shown together in this pick."""
-        return variety_broken(outfits, self.items, self.vibe, self.wearable, self.chosen)
+        """variety_broken() and tee_broken() (B14) for outfits shown together in this pick."""
+        return (variety_broken(outfits, self.items, self.vibe, self.wearable, self.chosen)
+                + tee_broken(outfits, self.items, self.vibe, self.wearable, self.chosen))
 
     def freshness(self, outfit):
         """rules.freshness_score(), less DISLIKE_PENALTY for each time a pairing in it was disliked
@@ -902,27 +1224,41 @@ def _problems_text(problems):
 
 def choose(ctx, claude_bin=None, folder=None, timeout=PICK_TIMEOUT):
     """Asks Claude (with up to MAX_RETRIES retries) and returns
-    (main, alternates, tries): main and each alternate are {"outfit", "why"} dicts that keep every rule."""
+    (main, alternates, tries): main and each alternate are {"outfit", "why", "soft_rules"} dicts that keep
+    every rule; soft_rules is marks_list() of Claude's marks for the optional rules (F55a). A shown outfit
+    missing a mark is asked again like a broken rule, and shown with the marks it has after the retries.
+    The shown outfits are ranked by soft_rules.outfit_score(): the one meeting the most optional rules is
+    main, the rest alternates in that order."""
     base = ctx.prompt()
     valid = []  # (attempt, order, outfit, why, is_main), every valid pick seen, no duplicates
     seen = set()
+    marks = {}  # outfit key: the fullest soft-rule marks Claude gave it
     last_problems = []
     prompt = base
     tries = 0
+
+    def unmarked(entries):
+        return [(v, missing_marks(marks.get(_key(v[2]), {}))) for v in entries
+                if missing_marks(marks.get(_key(v[2]), {}))]
+
     for attempt in range(MAX_RETRIES + 1):
         tries += 1
         job = claude.Job(prompt, required=("shirt", "pants", "shoes", "why", "alternates"), check=check_reply,
                          timeout=timeout, claude=claude_bin, folder=folder)
         reply = job.run()
-        picks = [read_outfit(reply)] + [read_outfit(a) for a in (reply.get("alternates") or [])]
+        objs = [reply] + list(reply.get("alternates") or [])
+        picks = [read_outfit(o) for o in objs]
         problems = []
         own, own_keys = [], set()  # this reply's valid picks, each outfit once
-        for order, (outfit, why) in enumerate(picks):
+        for order, ((outfit, why), obj) in enumerate(zip(picks, objs)):
             broken = ctx.broken(outfit)
             label = "main pick" if order == 0 else "alternate %d" % order
             if broken:
                 problems.append((label, outfit, broken))
                 continue
+            got = soft_marks(obj)
+            if len(got) > len(marks.get(_key(outfit), {})):
+                marks[_key(outfit)] = got
             entry = (attempt, order, outfit, why, order == 0)
             if _key(outfit) not in own_keys:
                 own_keys.add(_key(outfit))
@@ -935,25 +1271,40 @@ def choose(ctx, claude_bin=None, folder=None, timeout=PICK_TIMEOUT):
         if (not problems and own and own[0][1] == 0 and len(own) >= 1 + ALTERNATES
                 and not ctx.variety([v[2] for v in own[:1 + ALTERNATES]])):
             shown = own[:1 + ALTERNATES]
-            break
-        shown = _shown_set(ctx, valid)
-        if shown and shown[0][4] and len(shown) >= 1 + ALTERNATES and not ctx.variety([v[2] for v in shown]):
-            break
+            if not unmarked(shown):
+                break
+        else:
+            shown = _shown_set(ctx, valid)
+            if (shown and shown[0][4] and len(shown) >= 1 + ALTERNATES and not ctx.variety([v[2] for v in shown])
+                    and not unmarked(shown)):
+                break
         variety = ctx.variety([o for o, _ in picks])
+        no_marks = "\n".join(SOFT_RETRY_LINE % ("(%s)" % _outfit_line(v[2]), "s" if len(m) > 1 else "",
+                                                ", ".join(map(str, m))) for v, m in unmarked(shown))
         problems_text = "\n".join(filter(None, [
             _problems_text(problems),
-            "\n".join("- the %d outfits together: %s" % (len(picks), b["message"]) for b in variety)])) or (
+            "\n".join("- the %d outfits together: %s" % (len(picks), b["message"]) for b in variety),
+            no_marks])) or (
             "- not enough different outfits: %d valid so far, %d wanted" % (len(valid), 1 + ALTERNATES))
         log.info("pick %d: %s", tries, problems_text)
         prompt = base + "\n\n" + RETRY_PROMPT.format(problems=problems_text, alternates=ALTERNATES)
+        if no_marks:
+            prompt += "\n" + SOFT_RETRY_NOTE
     if not valid:
         broken = [dict(b, pick=label) for label, _, bs in last_problems for b in bs]
         raise NoValidOutfit("Claude's picks broke the outfit rules %d times; no outfit could be shown. %s"
                             % (tries, "; ".join(sorted({b["message"] for b in broken}))), broken)
     if ctx.variety([v[2] for v in shown]):
         log.info("showing outfits that are not varied after %d tries", tries)
-    main = {"outfit": shown[0][2], "why": shown[0][3]}
-    alternates = [{"outfit": v[2], "why": v[3]} for v in shown[1:]]
+    if unmarked(shown):
+        log.info("showing outfits missing optional rule marks after %d tries", tries)
+    # F55b: the outfit meeting the most optional rules is the main pick; a tie keeps Claude's order.
+    season = season_of(ctx.today)
+    shown = soft_rules.ranked(shown, lambda v: soft_rules.outfit_score(
+        v[2], slot_view(v[2], ctx.items), season, marks.get(_key(v[2]), {})))
+    main, *alternates = [{"outfit": v[2], "why": v[3], "soft_rules": marks_list(soft_rules.shown_marks(
+        soft_rules.outfit_marks(v[2], slot_view(v[2], ctx.items), season), marks.get(_key(v[2]), {})))}
+                         for v in shown]
     return main, alternates, tries
 
 
@@ -979,7 +1330,7 @@ def _shown(closet, ctx, pick, weather_summary):
     if ctx.chosen:  # so feedback's fresh pick keeps the same chosen pieces
         extra["with"] = list(ctx.chosen)
     outfit_id = save_outfit(closet, ctx.vibe, outfit, pick["why"], extra)
-    return {"id": outfit_id, "outfit": outfit, "why": pick["why"],
+    return {"id": outfit_id, "outfit": outfit, "why": pick["why"], "soft_rules": pick.get("soft_rules", []),
             "pieces": {kind: by_id[outfit[kind]] for kind in rules.KINDS if outfit.get(kind) is not None}}
 
 

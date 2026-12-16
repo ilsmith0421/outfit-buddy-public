@@ -42,6 +42,9 @@ TAG_KEYS = ("kind", "main_color", "accent_colors", "neutral", "pattern", "formal
             "ok_in_rain", "seasons", "vibes", "fit", "material", "print", "print_text", "print_ok_for",
             "sleeves", "collar", "wrinkles_easily", "needs_undershirt")
 NEW_KEYS = TAG_KEYS[TAG_KEYS.index("fit"):]  # added by F19: old items may not have them (Retag fills them)
+# F56: "kind" in hand_tags means the user set the item's kind by hand (PATCH /items/ID {"kind": ...}): tagging
+# never changes it (no Retag, Regrade or B9 sweatshirt move), and Claude is told it is fixed.
+KIND = "kind"
 DAMAGE = "damage"  # wear Claude can see, or the user sets: a list of DAMAGES words, [] for none
 DAMAGES = ("stain", "hole", "tear", "frayed", "pilling", "missing-button", "broken-zipper", "scuffed",
            "worn-sole", "other")
@@ -65,12 +68,22 @@ SUBKIND = "subkind"
 OTHER_SUBKIND = "other"
 SUBKINDS = {
     "shirt": ("t-shirt", "v-neck", "long-sleeve-tee", "henley", "polo", "button-down", "oxford", "flannel",
-              "dress-shirt", "tank-top", "sweater"),
-    "pants": ("jeans", "chinos", "dress-pants", "joggers", "sweatpants", "shorts", "cargo", "corduroys"),
+              "dress-shirt", "tank-top", "sweater",
+              # F58: more words; the ones above stay, as saved items use them
+              "crewneck", "quarter-zip", "mock-neck", "turtleneck", "rugby", "camp-collar", "linen-shirt",
+              "chambray", "graphic-tee", "pocket-tee", "muscle-tee", "jersey"),
+    "pants": ("jeans", "chinos", "dress-pants", "joggers", "sweatpants", "shorts", "cargo", "corduroys",
+              "trousers", "pleated-trousers", "khakis", "linen-pants", "track-pants", "carpenter",
+              "cargo-shorts", "chino-shorts", "athletic-shorts", "swim-trunks"),
     "shoes": ("sneakers", "running-shoes", "boots", "chelsea-boots", "dress-shoes", "loafers", "sandals",
-              "slip-ons"),
+              "slip-ons",
+              "trainers", "high-tops", "derby", "oxford-shoes", "brogues", "boat-shoes", "hiking-boots",
+              "work-boots", "desert-boots", "slides"),
     "jacket": ("denim-jacket", "bomber", "blazer", "rain-jacket", "puffer", "fleece", "parka", "leather-jacket",
-               "overshirt", "cardigan", "coat", "sweatshirt", "hoodie"),
+               "overshirt", "cardigan", "coat", "sweatshirt", "hoodie",
+               "windbreaker", "varsity", "field-jacket", "chore-coat", "harrington", "trucker", "quilted",
+               "vest", "puffer-vest", "peacoat", "trench", "topcoat", "anorak", "softshell", "shacket",
+               "track-jacket"),
     "belt": (),
     "watch": (),
 }
@@ -166,7 +179,37 @@ Reply with a JSON object with exactly these keys:
   anything that is not a shirt or jacket)
 - "subkind": what sort of piece it is within its kind, one word from the list for its kind:
 {subkinds}
-  "other" when none of them fits; null for a belt or watch
+  "other" when none of them fits; null for a belt or watch. Pick the closest word, not the widest:
+  a sweatshirt is fleece-backed knit fabric (soft and fuzzy inside) with ribbed cuffs and hem, a jacket;
+  a lighter knit pullover with a round neck is a "crewneck" (or a "long-sleeve-tee" when it is plain
+  T-shirt fabric), a shirt, and a heavier knit one a "sweater"; a "quarter-zip" has a short zip at the
+  neck, a "mock-neck" a short stand-up collar, a "turtleneck" a tall folded one; a "rugby" is a heavy
+  long-sleeve polo with a sturdy collar; a "camp-collar" shirt has a flat open collar; "chambray" is
+  light denim-looking cotton and a "linen-shirt" is linen; a "graphic-tee" has a printed picture or
+  words, a "pocket-tee" a chest pocket, a "muscle-tee" no sleeves cut wide at the arms, and a
+  "jersey" is a sports team shirt (only that: not a shirt made of jersey fabric). For pants: "khakis"
+  are tan cotton twill pants, "chinos" the same cut in any color; "trousers" are tailored pants with a
+  crease, "pleated-trousers" with pleats at the waist; "carpenter" pants have a hammer loop and tool
+  pockets; "track-pants" are smooth nylon or polyester sports pants, often with side stripes,
+  "joggers" are cuffed at the ankle, "sweatpants" are fleece-backed; "cargo-shorts", "chino-shorts"
+  and "athletic-shorts" (light sports shorts) before "cargo" or plain "shorts", which is any other
+  shorts. For shoes: "trainers" are gym or cross-training shoes (everyday lace-up sneakers stay
+  "sneakers"), "running-shoes" are built for running; "high-tops" are sneakers over the ankle;
+  "oxford-shoes" have closed lacing, a "derby" open lacing, "brogues" are dress shoes with punched
+  holes; "boat-shoes" are leather moccasins with a lace around the top, "loafers" have no laces;
+  "slides" are one strap over the toes with an open heel, "sandals" have straps around the foot;
+  "desert-boots" are ankle suede boots with two or three eyelets, "hiking-boots" have a lugged sole
+  and padded collar, "work-boots" a tall sturdy leather build, "boots" any other. For a jacket: a
+  "vest" has no sleeves (a "puffer-vest" when padded); "puffer" is a thick padded coat, "quilted" a
+  thin flat stitched one; a "windbreaker" is a thin light shell, a "rain-jacket" a waterproof one
+  (often hooded with taped seams), a "softshell" a stretchy smooth shell with a soft inside; a
+  "track-jacket" is a zip sports top with a stand collar and stripes, a "varsity" has wool body and
+  leather sleeves or contrast snaps and a letter, a "bomber" a ribbed collar, cuffs and hem; a
+  "shacket" is a heavy shirt worn as a jacket, an "overshirt" a lighter one; a "trucker" is a denim or
+  cord jacket with chest pockets and waist tabs (else "denim-jacket"); a "chore-coat" is a boxy work jacket with patch pockets; a
+  "harrington" is a short zip jacket with a checked lining; a "field-jacket" has four front pockets; an
+  "anorak" pulls over the head; a "trench", "topcoat" or "peacoat" is a long or tailored coat, "coat"
+  any other
 - "cut": how the piece is made to sit, whatever its size on the user ("fit" is that): for a shirt, pants or
   jacket one of {clothes_cuts}; for shoes one of {shoe_cuts}; null for a belt or watch
 - "style": a list of the styles it belongs to, from {styles} (other plain words are fine too){accessory_note}"""
@@ -189,6 +232,11 @@ is: find the one piece the photo is about, one of shirt, pants, shoes, jacket, b
 is an outer layer: hoodie, sweatshirt, coat, blazer, ...), and tag only that piece, not the rest of what they is
 wearing."""
 KIND_NOTE_AUTO = 'or "unknown" when you cannot tell which piece the photo is about'
+# F56: The user set the kind by hand, so it is fixed: Claude keeps it and names a subkind of that kind.
+UPLOADED_HAND = """The user set its kind by hand: it is a {kind}, and that is fixed,
+even if it looks like another kind to you (a sweatshirt or hoodie he calls a shirt stays a shirt). Tag only
+that piece, not the rest of what he is wearing, and judge the other tags as for a {kind}."""
+KIND_NOTE_HAND = 'always "{kind}": The user set it by hand; "subkind" must be one of the words for a {kind}'
 
 JACKET_NOTE = """; for a jacket, warmth matters most:
   1 a light overshirt or windbreaker, 3 a hoodie or fleece, 5 a heavy winter coat"""
@@ -249,18 +297,22 @@ def _set_state(closet, item_id, **fields):
 
 
 def set_kind(closet, item_id, kind):
-    """The user sets the item's kind by hand (PATCH /items/ID {"kind": ...}); the item afterwards."""
+    """The user sets the item's kind by hand (PATCH /items/ID {"kind": ...}); the item afterwards. The kind is
+    his from then on (F56: "kind" joins hand_tags): no tagging run, Regrade or B9 move changes it."""
     if kind not in db.KINDS:
         raise db.Invalid("kind must be one of: " + ", ".join(db.KINDS))
     with closet.lock:
         item = closet.get_item(item_id)
         tags = dict(item["tags"] or {})
-        state = {}
+        hand = hand_keys(item) | {KIND}
+        state = {"hand_tags": sorted(hand)}
+        if KIND in tags and tags[KIND] != kind:  # the kind tag Claude gave says the kind the user set
+            tags[KIND] = kind
+            state["tags"] = tags
         # A tag the new kind cannot take is cleared; else the app's next PATCH of all tags is a 400.
         if tags.get(ALSO_AS) is not None and db.ALSO_AS_SLOTS.get(kind) != tags[ALSO_AS]:
             tags[ALSO_AS] = None
             state["tags"] = tags
-        hand = hand_keys(item)
         for key, fits in ((SUBKIND, subkind_fits), (CUT, lambda cut, k: cut in CUTS.get(k, ()))):
             if tags.get(key) is not None and not fits(tags[key], kind):
                 tags[key] = None
@@ -271,12 +323,29 @@ def set_kind(closet, item_id, kind):
         return _set_state(closet, item_id, kind=kind, **state)
 
 
+def release_kind(closet, item_id):
+    """The user gives the item's kind back to Claude (PATCH /items/ID {"kind": null}, F62): "kind" leaves
+    hand_tags, so the next Retag, Regrade or B9 sweatshirt move may change it again. The kind itself and
+    the other keys the user set stay as they are. The item afterwards."""
+    with closet.lock:
+        item = closet.get_item(item_id)
+        hand = hand_keys(item)
+        if KIND not in hand:
+            return item
+        return _set_state(closet, item_id, hand_tags=sorted(hand - {KIND}))
+
+
 def hand_keys(item):
     """The tag keys the user set by hand on this item (a set)."""
     keys = item.get("hand_tags")
     if isinstance(keys, str):
         keys = json.loads(keys or "[]")
     return set(keys or ())
+
+
+def hand_kind(item):
+    """True when the user set the item's kind by hand (F56), so tagging keeps it."""
+    return KIND in hand_keys(item) and item.get("kind") in db.KINDS
 
 
 def changed_keys(before, after):
@@ -290,7 +359,8 @@ def mark_hand(closet, item_id, keys=()):
     Call it after saving the tags, under the same hold of closet.lock (a re-entrant lock) as the save."""
     with closet.lock:
         item = closet.get_item(item_id)
-        hand = sorted((hand_keys(item) | set(keys)) & set(item["tags"]))
+        # "kind" stays his without a kind tag: it names the item's kind (set_kind), not only a tag.
+        hand = sorted((hand_keys(item) | set(keys)) & (set(item["tags"]) | {KIND}))
         return _set_state(closet, item_id, tagged_by="user", tag_status="tagged", tag_error=None, hand_tags=hand)
 
 
@@ -525,14 +595,20 @@ def check_hand_tags(tags, kind):
     return out
 
 
-def check_tags(reply, item_kind=None):
+def check_tags(reply, item_kind=None, kind_fixed=False):
     """The tags from Claude's reply, checked and tidied (lower case, only TAG_KEYS).
     "kind" may be "unknown" (Claude cannot tell) only when item_kind is "unknown" (a kind=auto item).
+    kind_fixed (F56: The user set item_kind by hand): the tags are for item_kind, whatever kind Claude names,
+    and its subkind, cut and also_as are read against item_kind.
     Raises ValueError saying what is wrong; claude.Job sends that back to Claude once."""
     kind = _word(reply["kind"], "kind")
     kinds = db.ITEM_KINDS if item_kind == db.UNKNOWN_KIND else db.KINDS
     if kind not in kinds:
         raise ValueError("'kind' must be one of %s (got %r)" % (", ".join(kinds), kind))
+    if kind_fixed and item_kind in db.KINDS:
+        if kind != item_kind:
+            log.info("Claude calls a %s a %s; the user set its kind by hand, so it stays", item_kind, kind)
+        kind = item_kind
     tags = {
         "kind": kind,
         "main_color": _word(reply["main_color"], "main_color"),
@@ -547,7 +623,8 @@ def check_tags(reply, item_kind=None):
     tags[DAMAGE] = check_damage(reply.get(DAMAGE, []))
     # The subkind is checked against the item's kind (the one it keeps), or Claude's for kind=auto.
     slot = item_kind if item_kind in db.KINDS else kind
-    if slot in db.ALSO_AS_SLOTS and kind in db.ALSO_AS_SLOTS and outer_layer(reply.get(SUBKIND)):
+    if (not kind_fixed and slot in db.ALSO_AS_SLOTS and kind in db.ALSO_AS_SLOTS
+            and outer_layer(reply.get(SUBKIND))):
         # B9: a sweatshirt or hoodie is a layer, so a jacket, whether it came as a shirt or Claude says shirt;
         # tag_item() moves a shirt item to the jacket kind.
         slot = kind = tags["kind"] = "jacket"
@@ -641,8 +718,13 @@ def make_job(closet, item, closeups=()):
     """The claude.Job that tags this item's photo; closeups are paths from make_closeups(), sent after
     the whole photo."""
     auto = item["kind"] == db.UNKNOWN_KIND
-    prompt = PROMPT.format(uploaded=UPLOADED_AUTO if auto else UPLOADED.format(kind=item["kind"]),
-                           kind_note=KIND_NOTE_AUTO if auto else KIND_NOTE.format(kind=item["kind"]),
+    fixed = hand_kind(item)
+    if auto:
+        uploaded, kind_note = UPLOADED_AUTO, KIND_NOTE_AUTO
+    else:
+        uploaded, kind_note = (UPLOADED_HAND, KIND_NOTE_HAND) if fixed else (UPLOADED, KIND_NOTE)
+        uploaded, kind_note = uploaded.format(kind=item["kind"]), kind_note.format(kind=item["kind"])
+    prompt = PROMPT.format(uploaded=uploaded, kind_note=kind_note,
                            closeups=CLOSEUPS_NOTE.format(count=len(closeups)) if closeups else "",
                            vibes=", ".join('"%s"' % v for v in VIBES),
                            warmth_note=JACKET_NOTE if item["kind"] == "jacket" else "",
@@ -655,7 +737,7 @@ def make_job(closet, item, closeups=()):
                            formality_scale=FORMALITY_SCALE, shoe_formality=SHOE_FORMALITY)
     images = [os.path.join(closet.photos_dir, item["photo"])] + list(closeups)
     return claude.Job(prompt, images=images, required=REPLY_KEYS,
-                      check=lambda reply: check_tags(reply, item["kind"]),
+                      check=lambda reply: check_tags(reply, item["kind"], fixed),
                       folder=os.path.join(closet.data_dir, "jobs"), timeout=TAG_TIMEOUT,
                       model=TAG_MODEL, effort=TAG_EFFORT)
 
@@ -672,7 +754,8 @@ def tag_item(closet, item_id):
         return None
     try:
         try:
-            tags = check_tags(make_job(closet, item, make_closeups(closet, item)).run(), item["kind"])
+            tags = check_tags(make_job(closet, item, make_closeups(closet, item)).run(), item["kind"],
+                              hand_kind(item))
         finally:
             remove_closeups(closet, item_id)
     except Exception as e:  # ClaudeError, a missing claude program, a photo gone: all leave it untagged
@@ -692,7 +775,17 @@ def tag_item(closet, item_id):
         if current["kind"] == db.UNKNOWN_KIND and tags["kind"] in db.KINDS:  # kind=auto: Claude names it
             state["kind"] = tags["kind"]
         merged = merge(current, tags)
-        if current["kind"] == "shirt" and outer_layer(merged.get(SUBKIND)):
+        if hand_kind(current):  # F56: The user's kind stays, whatever this run (or one started before it) says
+            state.pop("kind", None)
+            merged[KIND] = current["kind"]
+            if current["kind"] != item["kind"]:  # he set it while Claude looked: drop words for the old kind
+                if merged.get(SUBKIND) is not None and not subkind_fits(merged[SUBKIND], current["kind"]):
+                    merged[SUBKIND] = None
+                if merged.get(CUT) is not None and merged[CUT] not in CUTS.get(current["kind"], ()):
+                    merged[CUT] = None
+                if merged.get(ALSO_AS) is not None and db.ALSO_AS_SLOTS.get(current["kind"]) != merged[ALSO_AS]:
+                    merged[ALSO_AS] = None
+        elif current["kind"] == "shirt" and outer_layer(merged.get(SUBKIND)):
             # B9: a sweatshirt or hoodie uploaded as a shirt is a jacket, worn over a shirt (the user's own subkind
             # wins: one they set to "sweater" keeps it a shirt). A jacket's also_as may only name the shirt slot.
             state["kind"] = "jacket"

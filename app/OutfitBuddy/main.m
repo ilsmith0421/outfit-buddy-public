@@ -3,6 +3,7 @@
 // your computer (docs/API.md), over HTTPS.
 #import "OBScreens.h"
 #import "OBOutfitScreens.h"
+#import "OBPixelArt.h"
 
 @interface OBAppDelegate : UIResponder <UIApplicationDelegate>
 @property (nonatomic, strong) UIWindow *window;
@@ -17,8 +18,25 @@ static UINavigationController *OBTab(UIViewController *root, NSString *title, NS
 }
 
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
-	OBThemeApply(); // the Lookbook look: nav and tab bars, tables (OBTheme.h)
+	OBThemeApply(); // the Lookbook look in the saved theme: nav and tab bars, tables (OBTheme.h)
 	self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
+	self.window.rootViewController = [self tabs];
+	[self.window makeKeyAndVisible];
+	[NSNotificationCenter.defaultCenter addObserver:self selector:@selector(themeChanged)
+			name:OBThemeDidChangeNotification object:nil];
+	return YES;
+}
+
+// A new theme was picked in Settings: every screen is built again in its colours, and Settings stays open.
+- (void)themeChanged {
+	UITabBarController *tabs = [self tabs];
+	for (UINavigationController *nav in tabs.viewControllers)
+		if ([nav.viewControllers.firstObject isKindOfClass:OBSettingsViewController.class]) tabs.selectedViewController = nav;
+	[UIView transitionWithView:self.window duration:0.3 options:UIViewAnimationOptionTransitionCrossDissolve
+			animations:^{ self.window.rootViewController = tabs; } completion:nil];
+}
+
+- (UITabBarController *)tabs {
 	self.window.tintColor = OBAccentColor();
 	UITabBarController *tabs = [UITabBarController new];
 	UINavigationController *outfit = OBTab([OBOutfitViewController new], @"Outfit", @"closet");
@@ -32,9 +50,8 @@ static UINavigationController *OBTab(UIViewController *root, NSString *title, NS
 		OBTab([OBForgottenViewController new], @"Forgotten", @"forgotten"),
 		OBTab([OBSettingsViewController new], @"Settings", @"settings"),
 	];
-	self.window.rootViewController = tabs;
-	[self.window makeKeyAndVisible];
-	return YES;
+	OBArtFloorOverTabBar(tabs); // the theme's floorboards along the tab bar (pixel art)
+	return tabs;
 }
 
 // Connections and mDNS answers can go stale while the app is in the background or the Wi-Fi changes: start

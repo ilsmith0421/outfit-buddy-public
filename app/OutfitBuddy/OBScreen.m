@@ -260,6 +260,7 @@ void OBAskServerAddress(UIViewController *vc, void (^done)(void)) {
 		f.keyboardType = UIKeyboardTypeURL;
 		f.autocapitalizationType = UITextAutocapitalizationTypeNone;
 		f.autocorrectionType = UITextAutocorrectionTypeNo;
+		f.keyboardAppearance = OBThemeIsDark() ? UIKeyboardAppearanceDark : UIKeyboardAppearanceLight;
 	}];
 	[a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
 	__weak UIAlertController *weak = a;
@@ -268,7 +269,7 @@ void OBAskServerAddress(UIViewController *vc, void (^done)(void)) {
 			if (done) done();
 		} else {
 			UIAlertController *bad = [UIAlertController alertControllerWithTitle:@"That isn't an address"
-					message:@"Type it like my-pc.local:8446 or https://192.168.1.20:8446." preferredStyle:UIAlertControllerStyleAlert];
+					message:@"Type it like my-pc.local:8446 or https://10.0.0.20:8446." preferredStyle:UIAlertControllerStyleAlert];
 			[bad addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
 			[vc presentViewController:bad animated:YES completion:nil];
 		}

@@ -77,14 +77,35 @@ typedef struct {
 	float hem_w;   // pants: the two hems' widths added up, without the gap between the legs
 } OBChainPiece;
 
-// A cut-out's body measures, from its alpha (as ob_mannequin_opaque_bounds) inside its opaque bounds. For a
-// shirt or jacket, the shoulder width is the narrower of the first row at least half as wide as the whole piece
-// (a hood or a hanger hook above it is narrower) and the narrowest row from half to 85% of the way down (the body
-// under sleeves laid out to the sides); the shoulder line is the first row at least 0.9 of that wide, and its
-// centre the shoulders' centre. For pants, the width and centre of the top rows (the waist) and the opaque
-// width of the bottom rows (the hems). For shoes, the whole width. Fills p's body_w, body_x, body_y and hem_w.
+// A cut-out's body measures, from its alpha (as ob_mannequin_opaque_bounds) inside its opaque bounds.
+// For a shirt or jacket, the shoulder width is the torso's: the narrowest run of opaque pixels through the
+// middle of the rows from 55% to 85% of the way down (under sleeves laid out or hanging apart), and its centre
+// the shoulders' centre; the shoulder line is the first row at least 0.75 of that wide (under a hood or a
+// hanger hook). For pants, the waist is the median width of the rows from 4% to 12% down (past a tag or a
+// tilted waistband), and the hems the median opaque width of the rows 4% to 12% from the bottom (both hems
+// without the gap between, past a folded or slanted hem). For shoes, the whole width.
+// Each measure is checked against the body model (ob_mannequin_sane_measure): a top's shoulders against
+// OB_TOP_SHOULDER_PER_LENGTH of its length from the shoulder line down, the pants' waist against
+// OB_PANTS_WAIST_PER_HIP of their width 20% down. Fills p's body_w, body_x, body_y and hem_w.
 void ob_mannequin_body_measures(int kind, const unsigned char *alpha, int w, int h, size_t row_bytes,
 		size_t pixel_bytes, unsigned char threshold, OBRect opaque, OBChainPiece *p);
+
+// The body model behind every piece's size. A measure within OB_SIZE_TOLERANCE of what the model expects from
+// the piece's own shape is kept; one further off, up to OB_SIZE_FALLBACK times off, is held at the tolerance's
+// edge; past that (a folded, angled or badly cut piece), or when missing, the model's size is taken.
+#define OB_TOP_SHOULDER_PER_LENGTH 0.65f
+#define OB_PANTS_WAIST_PER_HIP 0.9f
+#define OB_SIZE_TOLERANCE 0.15f
+#define OB_SIZE_FALLBACK 1.4f
+float ob_mannequin_sane_measure(float measure, float expected);
+
+// The one body, in chain units before the whole chain is fitted to its box: the shoulders, the waist, and the
+// shoes' pair width (OB_BODY_SHOES of the waist, moved toward the pants' hems by at most OB_SIZE_TOLERANCE).
+#define OB_BODY_SHOULDER 120.0f
+#define OB_BODY_WAIST 100.0f
+#define OB_BODY_SHOES 0.9f
+// The longest pants, waist to hem, in body waists (real long pants are about 2.6): longer ones are drawn smaller.
+#define OB_BODY_PANTS_MAX 3.0f
 
 // The opaque bounds of a cut-out: the smallest rect, in pixels, holding every pixel whose alpha is over
 // threshold. alpha points at the first pixel's alpha byte (data + 3 for RGBA), pixel_bytes apart in a row and
@@ -94,8 +115,9 @@ int ob_mannequin_opaque_bounds(const unsigned char *alpha, int w, int h, size_t 
 
 // Lays the pieces out as one chain and fits it, centred, in box with a margin of OB_CHAIN_MARGIN of its smaller
 // side, shoes included. Every piece is scaled to one body: the shirt by its shoulder width, the jacket by its
-// shoulders a little wider than the shirt's (OB_CHAIN_JACKET), the pants by the waist, the shoes by the pants'
-// hems (a card, with no measures, by its whole width). Pants are centred; the shirt is centred on them with its
+// shoulders a little wider than the shirt's (OB_CHAIN_JACKET), the pants by the waist, the shoes' pair width
+// OB_BODY_SHOES of the waist, moved toward the pants' hems by at most OB_SIZE_TOLERANCE (a card, with no
+// measures, by its whole width). Pants are centred; the shirt is centred on them with its
 // hem just over the pants' top (OB_CHAIN_TUCK of the waist); the jacket's shoulder line is at the shirt's (with no
 // shirt, its hem over the pants' top the same way); the shoes are centred under the pants, their top at the
 // pants' bottom. With no pants, an empty pants-sized gap keeps the others where they would be worn.

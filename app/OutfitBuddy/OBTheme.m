@@ -1,5 +1,6 @@
-// The Lookbook look (see OBTheme.h).
+// The Lookbook look in the chosen theme (see OBTheme.h; the themes themselves are in OBThemeCore.c).
 #import "OBScreens.h"
+#import "OBThemeCore.h"
 
 // A pill button: its corners stay fully round at whatever height it gets.
 @interface OBPill : UIButton
@@ -12,19 +13,46 @@
 }
 @end
 
-static UIColor *OBHex(unsigned rgb) {
+NSString *const OBThemeDidChangeNotification = @"OBThemeDidChangeNotification";
+static NSString *const OBThemeKey = @"OBTheme"; // the chosen theme's key, saved on the phone
+
+static NSInteger current = -1;
+
+NSInteger OBThemeCurrent(void) {
+	if (current < 0) current = ob_theme_index([NSUserDefaults.standardUserDefaults stringForKey:OBThemeKey].UTF8String);
+	return current;
+}
+
+void OBThemeSelect(NSInteger index) {
+	const ob_theme *t = ob_theme_at((int)index);
+	if (!t || index == OBThemeCurrent()) return;
+	current = index;
+	[NSUserDefaults.standardUserDefaults setObject:@(t->key) forKey:OBThemeKey];
+	OBThemeApply();
+	[NSNotificationCenter.defaultCenter postNotificationName:OBThemeDidChangeNotification object:nil];
+}
+
+BOOL OBThemeIsDark(void) { return ob_theme_at((int)OBThemeCurrent())->dark; }
+
+static UIColor *OBToken(int token) {
+	long rgb = ob_theme_color((int)OBThemeCurrent(), token);
+	if (rgb < 0) rgb = ob_theme_color(0, token); // never happens: tests/test_themes.c checks every token
 	return [UIColor colorWithRed:((rgb >> 16) & 0xff) / 255.0 green:((rgb >> 8) & 0xff) / 255.0
 			blue:(rgb & 0xff) / 255.0 alpha:1];
 }
 
-UIColor *OBPaperColor(void) { return OBHex(0xf5efe6); }
-UIColor *OBCardColor(void) { return OBHex(0xfffaf3); }
-UIColor *OBInkColor(void) { return OBHex(0x2a2420); }
-UIColor *OBMutedColor(void) { return OBHex(0x8a7c6c); }
-UIColor *OBLineColor(void) { return OBHex(0xe2d6c5); }
-UIColor *OBRustColor(void) { return OBHex(0xb4532a); }
-static UIColor *OBTabBarColor(void) { return OBHex(0xefe7db); }
-static UIColor *OBTabOffColor(void) { return OBHex(0xa89a8a); }
+UIColor *OBPaperColor(void) { return OBToken(OB_TOKEN_PAPER); }
+UIColor *OBCardColor(void) { return OBToken(OB_TOKEN_CARD); }
+UIColor *OBInkColor(void) { return OBToken(OB_TOKEN_INK); }
+UIColor *OBMutedColor(void) { return OBToken(OB_TOKEN_MUTED); }
+UIColor *OBLineColor(void) { return OBToken(OB_TOKEN_LINE); }
+UIColor *OBCardLineColor(void) { return OBToken(OB_TOKEN_CARD_LINE); }
+UIColor *OBRustColor(void) { return OBToken(OB_TOKEN_ACCENT); }
+UIColor *OBOnAccentColor(void) { return OBToken(OB_TOKEN_ON_ACCENT); }
+UIColor *OBHighlightColor(void) { return OBToken(OB_TOKEN_HIGHLIGHT); }
+UIColor *OBWarningColor(void) { return OBToken(OB_TOKEN_WARNING); }
+static UIColor *OBTabBarColor(void) { return OBToken(OB_TOKEN_TAB_BAR); }
+static UIColor *OBTabOffColor(void) { return OBToken(OB_TOKEN_TAB_OFF); }
 
 UIFont *OBSerifFont(CGFloat size) {
 	return [UIFont fontWithName:@"Georgia" size:size] ?: [UIFont systemFontOfSize:size];
@@ -38,10 +66,13 @@ UIFont *OBSansFont(CGFloat size, UIFontWeight weight) { return [UIFont systemFon
 
 void OBThemeApply(void) {
 	UINavigationBar *nav = [UINavigationBar appearance];
+	BOOL dark = OBThemeIsDark();
+	nav.barStyle = dark ? UIBarStyleBlack : UIBarStyleDefault; // the status bar's words: light on Back Room
 	nav.barTintColor = OBPaperColor();
 	nav.tintColor = OBRustColor();
 	nav.titleTextAttributes = @{NSFontAttributeName: OBSerifFont(19), NSForegroundColorAttributeName: OBInkColor()};
 	UITabBar *tabs = [UITabBar appearance];
+	tabs.barStyle = dark ? UIBarStyleBlack : UIBarStyleDefault;
 	tabs.barTintColor = OBTabBarColor();
 	tabs.tintColor = OBRustColor();
 	tabs.unselectedItemTintColor = OBTabOffColor();
@@ -52,8 +83,10 @@ void OBThemeApply(void) {
 	[UITableView appearanceWhenContainedInInstancesOfClasses:ours].backgroundColor = OBPaperColor();
 	[UITableView appearanceWhenContainedInInstancesOfClasses:ours].separatorColor = OBLineColor();
 	[UITableViewCell appearanceWhenContainedInInstancesOfClasses:ours].backgroundColor = OBCardColor();
-	[UISwitch appearance].onTintColor = OBRustColor();
-	[UIRefreshControl appearance].tintColor = OBMutedColor();
+	[UISwitch appearance].onTintColor = OBHighlightColor();
+	[UIRefreshControl appearance].tintColor = OBHighlightColor();
+	// No keyboardAppearance here: it is not UI_APPEARANCE_SELECTOR, and UIKit threw when it replayed it on the
+	// keyboard's own text view (B12, a crash on typing). Each text field sets it from OBThemeIsDark() instead.
 }
 
 void OBStylePill(UIButton *b, OBPillStyle style) {
@@ -64,7 +97,7 @@ void OBStylePill(UIButton *b, OBPillStyle style) {
 	b.layer.cornerRadius = 22; // half the 44 pt minimum height; an OBPill keeps it at half its real height
 	b.layer.borderWidth = 1;
 	UIColor *fill = style == OBPillFilled ? OBRustColor() : OBCardColor();
-	UIColor *words = style == OBPillFilled ? UIColor.whiteColor : style == OBPillOutline ? OBRustColor() : OBInkColor();
+	UIColor *words = style == OBPillFilled ? OBOnAccentColor() : style == OBPillOutline ? OBRustColor() : OBInkColor();
 	b.backgroundColor = fill;
 	b.layer.borderColor = (style == OBPillFilled ? OBRustColor() : OBLineColor()).CGColor;
 	[b setTitleColor:words forState:UIControlStateNormal];
@@ -111,7 +144,7 @@ void OBStyleCard(UIView *v) {
 	v.backgroundColor = OBCardColor();
 	v.layer.cornerRadius = 4;
 	v.layer.borderWidth = 1;
-	v.layer.borderColor = OBHex(0xe9dfd1).CGColor;
+	v.layer.borderColor = OBCardLineColor().CGColor;
 }
 
 const CGFloat OBTilePadding = 8;
@@ -124,11 +157,11 @@ void OBStyleTile(UIView *v) {
 	v.clipsToBounds = YES;
 }
 
-// The mannequin: a muted warm grey dress form, lighter down its middle, on a slim darker stand.
-UIColor *OBFormColor(void) { return OBHex(0xc6beb4); }
-UIColor *OBFormLightColor(void) { return OBHex(0xd6cfc6); }
-UIColor *OBFormShadeColor(void) { return OBHex(0xaba297); }
-UIColor *OBStandColor(void) { return OBHex(0xa0978c); }
+// The mannequin: a muted dress form, lighter down its middle, on a slim darker stand (the theme's form colours).
+UIColor *OBFormColor(void) { return OBToken(OB_TOKEN_FORM); }
+UIColor *OBFormLightColor(void) { return OBToken(OB_TOKEN_FORM_LIGHT); }
+UIColor *OBFormShadeColor(void) { return OBToken(OB_TOKEN_FORM_SHADE); }
+UIColor *OBStandColor(void) { return OBToken(OB_TOKEN_STAND); }
 
 UIButton *OBSmallPillButton(NSString *title) {
 	UIButton *b = [OBPill buttonWithType:UIButtonTypeSystem];

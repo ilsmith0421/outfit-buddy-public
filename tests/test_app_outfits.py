@@ -62,5 +62,95 @@ class AppOutfitCoreTest(unittest.TestCase):
                 self.assertIn(name, makefile)
 
 
+def read_app(name):
+    with open(os.path.join(APP, name)) as f:
+        return f.read()
+
+
+def app_method(source, signature):
+    """The body of the Objective-C method that starts with signature."""
+    return re.search(re.escape(signature) + r".*?\n\}", source, re.S).group(0)
+
+
+def rule_body(signature):
+    """F63: the JSON body an OBClient add-a-rule method sends to POST /rules/confirm, read from OBClient.m."""
+    client = read_app("OBClient.m")
+    send = app_method(client, "- (void)addRule:(NSDictionary *)body done:")
+    assert '[self request:@"POST" path:@"/rules/confirm" json:body]' in send, send
+    return re.search(r"addRule:(@\{.*?\}) done:done", app_method(client, signature)).group(1)
+
+
+class AddRuleSourceTest(unittest.TestCase):
+    """F63: the Rules screen's + adds a note or a never-pair with no outfit rated."""
+
+    def test_client_requests(self):
+        header = read_app("OBClient.h")
+        self.assertIn("- (void)addNoteRule:(NSString *)text done:", header)
+        self.assertIn("- (void)addNeverPair:(long)first with:(long)second done:", header)
+        self.assertEqual(rule_body("- (void)addNoteRule:(NSString *)text done:"),
+                         '@{@"type": @"note", @"text": text}')
+        self.assertEqual(rule_body("- (void)addNeverPair:(long)first with:(long)second done:"),
+                         '@{@"type": @"never_pair", @"items": @[@(first), @(second)]}')
+
+    def test_rules_screen_plus(self):
+        screen = read_app("OBRulesViewController.m")
+        load = app_method(screen, "- (void)viewDidLoad {")
+        self.assertIn("UIBarButtonSystemItemAdd target:self action:@selector(addTapped:)", load)
+        plus = app_method(screen, "- (void)addTapped:(UIBarButtonItem *)button {")
+        self.assertIn('@"New rule"', plus)
+        self.assertIn('@"Never pair two pieces"', plus)
+        note = app_method(screen, "- (void)newNote:(NSString *)draft {")
+        self.assertIn("field.keyboardAppearance = OBThemeIsDark() ? UIKeyboardAppearanceDark", note)
+        self.assertIn("lengthOfBytesUsingEncoding:NSUTF32StringEncoding] / 4 > OB_NOTE_MAX", note,
+                      "counted in characters, as the server's len() does")
+        self.assertIn('componentsJoinedByString:@" "', note, "spaces tidied as the server does first")
+        self.assertIn("addNoteRule:text done:", note)
+        self.assertIn("[weak reload]", note, "the list reloads, the new rule last")
+        pair = app_method(screen, "- (void)newPair {")
+        self.assertIn("addNeverPair:first.itemID with:second.itemID", pair)
+        self.assertIn("[weak reload]", pair)
+
+
+class AddRuleServerTest(unittest.TestCase):
+    """F63: the bodies the app sends, against a real server process: the rule shows last on GET /rules."""
+
+    @classmethod
+    def setUpClass(cls):
+        from tests import test_server
+        cls.test_server = test_server
+        test_server.ServerTest.setUpClass.__func__(cls)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.test_server.ServerTest.tearDownClass.__func__(cls)
+
+    def test_note_shows_last(self):
+        self.assertIn('@"text": text', rule_body("- (void)addNoteRule:(NSString *)text done:"))
+        status, answer = self.client.call("POST", "/rules/confirm", {"type": "note", "text": "No shorts to church"})
+        self.assertEqual(status, 201, answer)
+        status, rules = self.client.call("GET", "/rules")
+        self.assertEqual(status, 200, rules)
+        self.assertEqual((rules[-1]["type"], rules[-1]["text"]), ("note", "No shorts to church"))
+        status, answer = self.client.call("POST", "/rules/confirm", {"type": "note", "text": "x" * 301})
+        self.assertEqual(status, 400, "the server's limit is the app's OB_NOTE_MAX, 300")
+
+    def test_never_pair_shows_last(self):
+        self.assertIn('@"items": @[@(first), @(second)]',
+                      rule_body("- (void)addNeverPair:(long)first with:(long)second done:"))
+        ids = []
+        for kind in ("shirt", "pants"):
+            status, item = self.client.upload_raw(kind)
+            self.assertEqual(status, 201, item)
+            ids.append(item["id"])
+        status, answer = self.client.call("POST", "/rules/confirm", {"type": "never_pair", "items": ids})
+        self.assertEqual(status, 201, answer)
+        status, rules = self.client.call("GET", "/rules")
+        self.assertEqual((rules[-1]["type"], sorted(rules[-1]["items"])), ("never_pair", sorted(ids)))
+        status, answer = self.client.call("POST", "/rules/confirm", {"type": "never_pair", "items": ids[::-1]})
+        self.assertEqual(status, 200, answer)
+        self.assertTrue(answer.get("already") or answer["rule"].get("already"),
+                        "the screen tells the user it is already a rule")
+
+
 if __name__ == "__main__":
     unittest.main()

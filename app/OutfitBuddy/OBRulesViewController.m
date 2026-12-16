@@ -1,7 +1,9 @@
 // The Rules screen (GET /rules): never-pairs and notes, oldest first. Tap a note to edit its words, or a
 // never-pair to swap one of its pieces for another of the same kind (PATCH /rules/ID). Swipe to delete
-// (DELETE /rules/ID). Opened from the Outfit tab's Rules button.
+// (DELETE /rules/ID). The + button adds a note or a never-pair with no outfit rated (POST /rules/confirm).
+// Opened from the Outfit tab's Rules button.
 #import "OBOutfitScreens.h"
+#import "OBPixelArt.h"
 
 @interface OBRulesViewController () <UITableViewDataSource, UITableViewDelegate>
 @property (nonatomic, strong) UITableView *table;
@@ -23,12 +25,135 @@
 	self.table.rowHeight = UITableViewAutomaticDimension;
 	self.table.tableFooterView = [UIView new];
 	[self.view addSubview:self.table];
-	self.empty = OBEmptyLabel(@"No rules yet.\nTap Doesn't work on an outfit to save one.");
+	self.empty = OBEmptySpotLabel(@"No rules yet.\nTap + to add one, or Doesn't work on an outfit.", @"magnifier");
 	self.empty.hidden = YES;
 	self.table.backgroundView = self.empty;
 	UIRefreshControl *refresh = [UIRefreshControl new];
 	[refresh addTarget:self action:@selector(reload) forControlEvents:UIControlEventValueChanged];
 	self.table.refreshControl = refresh;
+	self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
+			initWithBarButtonSystemItem:UIBarButtonSystemItemAdd target:self action:@selector(addTapped:)];
+}
+
+// The + button: a rule with no outfit rated, a note in the user's words or a never-pair of two pieces.
+- (void)addTapped:(UIBarButtonItem *)button {
+	UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Add a rule" message:nil
+			preferredStyle:UIAlertControllerStyleActionSheet];
+	__weak OBRulesViewController *weak = self;
+	[a addAction:[UIAlertAction actionWithTitle:@"New rule" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+		[weak newNote:@""];
+	}]];
+	[a addAction:[UIAlertAction actionWithTitle:@"Never pair two pieces" style:UIAlertActionStyleDefault
+			handler:^(UIAlertAction *x) { [weak newPair]; }]];
+	[a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+	a.popoverPresentationController.barButtonItem = button;
+	[self presentViewController:a animated:YES completion:nil];
+}
+
+// A new note: Save sends POST /rules/confirm {type: note, text}, then the list reloads (the new rule is last).
+- (void)newNote:(NSString *)draft {
+	UIAlertController *a = [UIAlertController alertControllerWithTitle:@"New rule"
+			message:@"In your own words, at most 300 characters." preferredStyle:UIAlertControllerStyleAlert];
+	[a addTextFieldWithConfigurationHandler:^(UITextField *field) {
+		field.text = draft;
+		field.placeholder = @"No shorts to church";
+		field.autocapitalizationType = UITextAutocapitalizationTypeSentences;
+		field.keyboardAppearance = OBThemeIsDark() ? UIKeyboardAppearanceDark : UIKeyboardAppearanceLight;
+	}];
+	__weak OBRulesViewController *weak = self;
+	[a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+	[a addAction:[UIAlertAction actionWithTitle:@"Save" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+		// Spaces tidied and characters counted as the server does (runs of spaces as one, an emoji as one).
+		NSArray *words = [a.textFields.firstObject.text
+				componentsSeparatedByCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+		NSString *text = [[words filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"length > 0"]]
+				componentsJoinedByString:@" "];
+		if (!text.length) return;
+		if ([text lengthOfBytesUsingEncoding:NSUTF32StringEncoding] / 4 > OB_NOTE_MAX) {
+			UIAlertController *e = [UIAlertController alertControllerWithTitle:@"Too long"
+					message:@"A rule can be at most 300 characters. Make it shorter and save again."
+					preferredStyle:UIAlertControllerStyleAlert];
+			[e addAction:[UIAlertAction actionWithTitle:@"Edit" style:UIAlertActionStyleDefault
+					handler:^(UIAlertAction *y) { [weak newNote:text]; }]];
+			[weak presentViewController:e animated:YES completion:nil];
+			return;
+		}
+		[[OBClient shared] addNoteRule:text done:^(NSDictionary *answer, NSError *error) {
+			if (error) [weak showError:error];
+			else [weak reload];
+		}];
+	}]];
+	[self presentViewController:a animated:YES completion:nil];
+}
+
+// A new never-pair: pick the first piece (its kind, then the piece), then the second, then POST /rules/confirm
+// {type: never_pair, items}. Retired pieces are left out.
+- (void)newPair {
+	__weak OBRulesViewController *weak = self;
+	[[OBClient shared] items:^(NSArray<OBItem *> *items, NSError *error) {
+		if (error) {
+			[weak showError:error];
+			return;
+		}
+		[weak pickPiece:@"Never pair" items:items except:nil done:^(OBItem *first) {
+			[weak pickPiece:[NSString stringWithFormat:@"Never pair %@ with", first.name] items:items except:first
+					done:^(OBItem *second) {
+				[[OBClient shared] addNeverPair:first.itemID with:second.itemID
+						done:^(NSDictionary *answer, NSError *error) {
+					if (error) {
+						[weak showError:error];
+						return;
+					}
+					[weak reload];
+					NSDictionary *rule = [answer[@"rule"] isKindOfClass:NSDictionary.class] ? answer[@"rule"] : @{};
+					if ([answer[@"already"] boolValue] || [rule[@"already"] boolValue]) {
+						UIAlertController *e = [UIAlertController alertControllerWithTitle:@"Already a rule"
+								message:[NSString stringWithFormat:@"%@ and %@ are already never paired.",
+										first.name, second.name] preferredStyle:UIAlertControllerStyleAlert];
+						[e addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+						[weak presentViewController:e animated:YES completion:nil];
+					}
+				}];
+			}];
+		}];
+	}];
+}
+
+- (void)pickPiece:(NSString *)title items:(NSArray<OBItem *> *)items except:(OBItem *)except
+		done:(void (^)(OBItem *piece))done {
+	NSMutableArray<OBItem *> *usable = [NSMutableArray array];
+	for (OBItem *it in items)
+		if (it.statusIndex != OB_RETIRED && it.itemID != except.itemID) [usable addObject:it];
+	if (!usable.count) {
+		[self showError:[NSError errorWithDomain:OBServerErrorDomain code:400 userInfo:@{
+			NSLocalizedDescriptionKey: @"There are not two pieces in the closet to pair. Add some on the Closet tab."}]];
+		return;
+	}
+	UIAlertController *a = [UIAlertController alertControllerWithTitle:title message:@"Which kind of piece?"
+			preferredStyle:UIAlertControllerStyleActionSheet];
+	__weak OBRulesViewController *weak = self;
+	for (int k = 0; k < OB_KIND_COUNT; k++) {
+		NSMutableArray<OBItem *> *ofKind = [NSMutableArray array];
+		for (OBItem *it in usable)
+			if (it.kindIndex == k) [ofKind addObject:it];
+		if (!ofKind.count) continue;
+		[a addAction:[UIAlertAction actionWithTitle:@(ob_kind_title(k)) style:UIAlertActionStyleDefault
+				handler:^(UIAlertAction *x) { [weak pickPiece:title of:ofKind done:done]; }]];
+	}
+	[a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+	a.popoverPresentationController.barButtonItem = self.navigationItem.rightBarButtonItem;
+	[self presentViewController:a animated:YES completion:nil];
+}
+
+- (void)pickPiece:(NSString *)title of:(NSArray<OBItem *> *)pieces done:(void (^)(OBItem *piece))done {
+	UIAlertController *a = [UIAlertController alertControllerWithTitle:title message:nil
+			preferredStyle:UIAlertControllerStyleActionSheet];
+	for (OBItem *it in pieces)
+		[a addAction:[UIAlertAction actionWithTitle:it.name style:UIAlertActionStyleDefault
+				handler:^(UIAlertAction *x) { done(it); }]];
+	[a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+	a.popoverPresentationController.barButtonItem = self.navigationItem.rightBarButtonItem;
+	[self presentViewController:a animated:YES completion:nil];
 }
 
 - (void)reload {
@@ -60,6 +185,7 @@ static NSString *OBReasonWords(NSString *reason) {
 	if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"rule"];
 	OBRule *rule = self.rules[ip.row];
 	cell.textLabel.numberOfLines = 0;
+	cell.textLabel.textColor = OBInkColor();
 	cell.textLabel.text = rule.isNote ? rule.text : [rule.line substringFromIndex:@"Never pair: ".length];
 	cell.detailTextLabel.text = rule.isNote ? @"Note" : OBReasonWords(rule.reason);
 	cell.detailTextLabel.textColor = OBMutedColor();
@@ -114,6 +240,7 @@ static NSString *OBReasonWords(NSString *reason) {
 	[a addTextFieldWithConfigurationHandler:^(UITextField *field) {
 		field.text = rule.text;
 		field.autocapitalizationType = UITextAutocapitalizationTypeSentences;
+		field.keyboardAppearance = OBThemeIsDark() ? UIKeyboardAppearanceDark : UIKeyboardAppearanceLight;
 	}];
 	__weak OBRulesViewController *weak = self;
 	[a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];

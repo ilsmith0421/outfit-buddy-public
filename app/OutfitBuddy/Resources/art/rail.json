@@ -1,0 +1,22 @@
+{
+  "piece": "rail",
+  "pixel_pt": 2,
+  "size_pt": [
+    72,
+    28
+  ],
+  "cap_insets_pt": {
+    "top": 0,
+    "left": 12,
+    "bottom": 0,
+    "right": 12
+  },
+  "outset_pt": 0,
+  "resizing": "tile",
+  "themes": [
+    "thrift",
+    "backroom",
+    "linen"
+  ],
+  "files": "rail_<theme>@2x.png, rail_<theme>@3x.png"
+}

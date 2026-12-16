@@ -342,3 +342,51 @@ static const char *const guide_hints[OB_KIND_COUNT] = {
 };
 
 const char *ob_guide_hint(int kind) { return kind >= 0 && kind < OB_KIND_COUNT ? guide_hints[kind] : NULL; }
+
+// The subkind search: a query word matches when its letters and digits, lowercased, appear in a row in the
+// subkind's letters and digits (hyphens, spaces and other marks left out of both).
+static int search_char(char c) {
+	return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z');
+}
+
+static char search_lower(char c) { return c >= 'A' && c <= 'Z' ? (char)(c - 'A' + 'a') : c; }
+
+// Whether the query word q[0..qlen) (no marks in it) appears in a row in subkind's letters and digits.
+static int search_word_in(const char *subkind, const char *q, size_t qlen) {
+	for (const char *start = subkind; *start; start++) {
+		if (!search_char(*start)) continue;
+		const char *s = start;
+		size_t i = 0;
+		while (i < qlen && *s) {
+			if (!search_char(*s)) {
+				s++;
+				continue;
+			}
+			if (search_lower(*s) != search_lower(q[i])) break;
+			s++;
+			i++;
+		}
+		if (i == qlen) return 1;
+	}
+	return 0;
+}
+
+int ob_subkind_matches(const char *subkind, const char *query) {
+	if (!subkind) return 0;
+	if (!query) return 1;
+	const char *p = query;
+	while (*p) {
+		while (*p && !search_char(*p)) p++;
+		const char *word = p;
+		while (search_char(*p)) p++;
+		if (p > word && !search_word_in(subkind, word, (size_t)(p - word))) return 0;
+	}
+	return 1;
+}
+
+size_t ob_subkind_search(const char *const *subkinds, size_t n, const char *query, size_t *out) {
+	size_t found = 0;
+	for (size_t i = 0; i < n; i++)
+		if (ob_subkind_matches(subkinds[i], query)) out[found++] = i;
+	return found;
+}

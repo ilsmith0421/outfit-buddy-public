@@ -111,4 +111,12 @@ void ob_guide_segment(const OBGuideShape *s, int i, double c1[2], double c2[2], 
 // The short line drawn on the camera under the square, e.g. "Chest up, shirt centered". NULL when unknown.
 const char *ob_guide_hint(int kind);
 
+// The subkind picker's search field (the item screen's subkind tap). The query is split into words at
+// spaces, hyphens and other marks; each word must appear, in any order, in the subkind with its hyphens left
+// out, ignoring case: "zip" finds quarter-zip, "long sleeve" and "longsleeve" find long-sleeve-tee. An empty
+// (or NULL) query matches every subkind; a NULL subkind matches nothing.
+int ob_subkind_matches(const char *subkind, const char *query);
+// Fills out[] (room for n) with the indexes of subkinds[0..n) that match, in their order; returns how many.
+size_t ob_subkind_search(const char *const *subkinds, size_t n, const char *query, size_t *out);
+
 #endif

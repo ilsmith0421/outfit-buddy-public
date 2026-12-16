@@ -1,0 +1,22 @@
+{
+  "piece": "floor",
+  "pixel_pt": 2,
+  "size_pt": [
+    64,
+    48
+  ],
+  "cap_insets_pt": {
+    "top": 0,
+    "left": 0,
+    "bottom": 0,
+    "right": 0
+  },
+  "outset_pt": 0,
+  "resizing": "tile",
+  "themes": [
+    "thrift",
+    "backroom",
+    "linen"
+  ],
+  "files": "floor_<theme>@2x.png, floor_<theme>@3x.png"
+}

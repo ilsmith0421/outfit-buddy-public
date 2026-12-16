@@ -162,9 +162,11 @@ fi
 # Firewall hints (changes nothing).
 if need ufw && sudo -n ufw status 2>/dev/null | grep -q "Status: active"; then
   say ""
-  say "ufw is on. Let your home network reach Outfit Buddy (change the subnet to yours):"
-  say "  sudo ufw allow from 192.168.0.0/16 to any port $port proto tcp"
-  say "  sudo ufw allow from 192.168.0.0/16 to any port $caport proto tcp"
+  # This computer's /24 as a guess at the home network; check it against your router.
+  subnet=${ip:+${ip%.*}.0/24}
+  say "ufw is on. Let your home network reach Outfit Buddy (check the subnet is yours):"
+  say "  sudo ufw allow from ${subnet:-<your home subnet>} to any port $port proto tcp"
+  say "  sudo ufw allow from ${subnet:-<your home subnet>} to any port $caport proto tcp"
 elif [ "$(uname)" = Darwin ]; then
   say "macOS may ask to allow incoming connections for caddy the first time: click Allow."
 fi

@@ -4,6 +4,7 @@
 // and the touched ones go as hand_tags, so a Retag keeps them. "Not set" sends null (cleared, still his).
 #import "OBScreens.h"
 #import "OBCutout.h"
+#import "OBTypePickerViewController.h"
 
 #define OB_FORMALITY_MAX 10  // the formality tag goes 1 (gym wear) to 10 (black tie); warmth stays 1-5
 
@@ -63,6 +64,7 @@ static BOOL OBBadFit(id fit) {
 @property (nonatomic, strong) UIImageView *photo;
 @property (nonatomic, strong) UILabel *info;
 @property (nonatomic, strong) UIButton *outfitWith; // "Make an outfit with this": available pieces of a known kind
+@property (nonatomic, strong) UIButton *kindButton;    // under the title: "Jacket"; a tap picks another kind
 @property (nonatomic, strong) UIButton *subkindButton; // under the title: "V-neck"; a tap picks from the kind's list
 @property (nonatomic, strong) UIButton *cutButton;     // under the subkind: "Slim cut"; a tap picks from the kind's cuts
 @property (nonatomic, strong) UIStackView *styleBox;   // under the cut: "Style: casual" and a pill per style word
@@ -143,9 +145,12 @@ static UIStackView *OBRow(NSArray<UIView *> *views) {
 	UITextField *f = [UITextField new];
 	f.placeholder = placeholder;
 	f.borderStyle = UITextBorderStyleRoundedRect;
+	f.backgroundColor = OBCardColor();
+	f.textColor = OBInkColor();
 	f.autocapitalizationType = UITextAutocapitalizationTypeNone;
 	f.autocorrectionType = UITextAutocorrectionTypeNo;
 	f.returnKeyType = UIReturnKeyDone;
+	f.keyboardAppearance = OBThemeIsDark() ? UIKeyboardAppearanceDark : UIKeyboardAppearanceLight;
 	f.delegate = self;
 	[f addTarget:self action:@selector(edited:) forControlEvents:UIControlEventEditingChanged];
 	return f;
@@ -197,7 +202,7 @@ static UIStackView *OBRow(NSArray<UIView *> *views) {
 	UIButton *b = self.damageButtons[i];
 	b.selected = on;
 	b.backgroundColor = on ? OBAccentColor() : OBCardColor();
-	[b setTitleColor:on ? UIColor.whiteColor : OBAccentColor() forState:UIControlStateNormal];
+	[b setTitleColor:on ? OBOnAccentColor() : OBAccentColor() forState:UIControlStateNormal];
 }
 
 // The ticked damage words, in the list's order.
@@ -270,7 +275,7 @@ static UIStackView *OBRow(NSArray<UIView *> *views) {
 	[self.retag addTarget:self action:@selector(retagItem) forControlEvents:UIControlEventTouchUpInside];
 	[self.retag setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
 	self.warning = OBLabel(@"", 15, NO);
-	self.warning.textColor = [UIColor colorWithRed:0.75 green:0.25 blue:0 alpha:1];
+	self.warning.textColor = OBWarningColor();
 
 	self.form = [UIStackView new];
 	self.form.axis = UILayoutConstraintAxisVertical;
@@ -351,6 +356,14 @@ static UIStackView *OBRow(NSArray<UIView *> *views) {
 	self.save = OBPillButton(@"Save tags", OBPillFilled);
 	[self.save addTarget:self action:@selector(saveTags) forControlEvents:UIControlEventTouchUpInside];
 
+	self.kindButton = [UIButton buttonWithType:UIButtonTypeSystem];
+	self.kindButton.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
+	self.kindButton.titleLabel.font = OBSerifFont(24);
+	[self.kindButton setTitleColor:OBAccentColor() forState:UIControlStateNormal];
+	self.kindButton.accessibilityIdentifier = @"kind";
+	self.kindButton.accessibilityHint = @"Changes what kind of item this is";
+	[self.kindButton addTarget:self action:@selector(kindTapped:) forControlEvents:UIControlEventTouchUpInside];
+
 	self.subkindButton = [UIButton buttonWithType:UIButtonTypeSystem];
 	self.subkindButton.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
 	self.subkindButton.titleLabel.font = OBSerifFont(20);
@@ -371,7 +384,7 @@ static UIStackView *OBRow(NSArray<UIView *> *views) {
 	self.styleBox.spacing = 6;
 
 	UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[
-		self.subkindButton, self.cutButton, self.styleBox, self.photo, self.info, self.outfitWith, OBLabel(@"Cut-out", 17, YES), self.cutout, self.cutoutState, self.redoCutout,
+		self.kindButton, self.subkindButton, self.cutButton, self.styleBox, self.photo, self.info, self.outfitWith, OBLabel(@"Cut-out", 17, YES), self.cutout, self.cutoutState, self.redoCutout,
 		OBLabel(@"Status", 17, YES), self.status,
 		OBRow(@[self.tagState, self.spinner, [UIView new], self.retag]), self.warning, self.form, self.save,
 		[self deleteButton],
@@ -503,6 +516,7 @@ static NSString *OBScaleText(NSDictionary *tags, NSString *key, NSString *low, N
 			[it.taggedBy isEqualToString:@"claude"] ? @"tagged by Claude" : @"not tagged yet";
 	NSString *kind = it.kindIndex < 0 ? @"Needs a kind" : @(ob_kind_title(it.kindIndex));
 	self.info.text = [NSString stringWithFormat:@"%@, added %@, %@", kind, added, by];
+	[self showKind];
 	[self showSubkind];
 	[self showCutAndStyle];
 	self.status.selectedSegmentIndex = it.statusIndex;
@@ -522,7 +536,7 @@ static NSString *OBScaleText(NSDictionary *tags, NSString *key, NSString *low, N
 		[warnings addObject:[@"Tagging failed: " stringByAppendingString:it.tagError]];
 	if (it.seenKind)
 		[warnings addObject:[NSString stringWithFormat:@"Claude sees %@ in this photo, not %@. Was it added as the "
-				"wrong kind? If so, delete it and add it again.", it.seenKind, it.kind]];
+				"wrong kind? If so, tap the kind at the top to change it.", it.seenKind, it.kind]];
 	if (OBBadFit(it.tags[@"fit"]))
 		[warnings addObject:[NSString stringWithFormat:@"This fits %@, so outfits leave it out when they can. "
 				"If it doesn't fit any more, set its status to Retired.", it.tags[@"fit"]]];
@@ -620,6 +634,66 @@ static NSString *OBScaleText(NSDictionary *tags, NSString *key, NSString *low, N
 	[self showCutout];
 }
 
+// The kind line under the title: "Jacket", or "Pick its kind" for an item that needs one. A tap changes it.
+- (void)showKind {
+	OBItem *it = self.item;
+	NSString *title = it.kindIndex < 0 ? @"Pick its kind" : @(ob_kind_title(it.kindIndex));
+	[self.kindButton setTitle:title forState:UIControlStateNormal];
+	self.kindButton.accessibilityLabel = it.kindIndex < 0 ? title : [@"Kind " stringByAppendingString:title];
+}
+
+// The kinds the user can pick, in the order the brief names them (shirt first: the usual fix is a jacket that is a
+// shirt). The current one is ticked; a pick is saved at once.
+- (void)kindTapped:(UIButton *)b {
+	UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"What kind of item is this?"
+			message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+	for (NSString *kind in @[@"shirt", @"pants", @"shoes", @"jacket", @"belt", @"watch"]) {
+		int index = ob_kind_from_name(kind.UTF8String);
+		BOOL now = index == self.item.kindIndex;
+		NSString *title = @(ob_kind_title(index));
+		if (now) title = [title stringByAppendingString:@" ✓"];
+		[sheet addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault
+				handler:^(UIAlertAction *action) { if (!now) [self saveKind:kind]; }]];
+	}
+	[sheet addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+	sheet.popoverPresentationController.sourceView = b; // an iPad needs an anchor
+	sheet.popoverPresentationController.sourceRect = b.bounds;
+	[self presentViewController:sheet animated:YES completion:nil];
+}
+
+// PATCH {"kind": kind}: the kind is the user's from then on (server F56 keeps it through a Retag). The server clears a
+// subkind the new kind lacks; should the reply still carry one, it is cleared here. Then the subkind pick
+// opens for the new kind, so "a jacket that is a shirt" also says what sort of shirt. Tags the user is editing on
+// the form stay unsaved, as with the subkind.
+- (void)saveKind:(NSString *)kind {
+	self.kindButton.enabled = NO;
+	[[OBClient shared] changeKindOfItem:self.item.itemID to:kind done:^(OBItem *item, NSError *error) {
+		self.kindButton.enabled = YES;
+		if (error) {
+			[self showError:error];
+			return;
+		}
+		self.item = item;
+		[self show];
+		NSArray<NSString *> *words = [OBClient shared].cachedSubkinds[item.kind ?: @""];
+		if (!item.subkind || !words || [words containsObject:item.subkind]) {
+			[self subkindTapped:self.subkindButton];
+			return;
+		}
+		NSMutableDictionary *tags = [item.tags mutableCopy];
+		tags[@"subkind"] = NSNull.null; // a word of the old kind's list
+		[[OBClient shared] changeItem:item.itemID fields:@{@"tags": tags} done:^(OBItem *cleared, NSError *error2) {
+			if (error2) {
+				[self showError:error2];
+				return;
+			}
+			self.item = cleared;
+			[self show];
+			[self subkindTapped:self.subkindButton];
+		}];
+	}];
+}
+
 // The subkind under the title: "V-neck", or "Pick what sort of shirt" when it is not set. Hidden for an item
 // that needs a kind, and for a kind with no subkinds in the server's list (belts, watches).
 - (void)showSubkind {
@@ -632,7 +706,8 @@ static NSString *OBScaleText(NSDictionary *tags, NSString *key, NSString *low, N
 	self.subkindButton.accessibilityLabel = it.subkind ? [@"Subkind " stringByAppendingString:title] : title;
 }
 
-// A list of the kind's subkinds (GET /kinds, F24a), and Not set. A pick is saved at once, as the user's.
+// The subkind picker (F59): a full-screen list of the kind's subkinds (GET /kinds, F24a) with a search field,
+// and Not set. A pick is saved at once, as the user's; Back changes nothing.
 - (void)subkindTapped:(UIButton *)b {
 	[[OBClient shared] subkinds:^(NSDictionary<NSString *, NSArray<NSString *> *> *lists, NSError *error) {
 		if (error) {
@@ -642,21 +717,12 @@ static NSString *OBScaleText(NSDictionary *tags, NSString *key, NSString *low, N
 		[self showSubkind];
 		NSArray<NSString *> *words = lists[self.item.kind ?: @""];
 		if (!words.count) return; // this kind has none
-		UIAlertController *sheet = [UIAlertController alertControllerWithTitle:
-				[NSString stringWithFormat:@"What sort of %@?", self.item.kind] message:nil
-				preferredStyle:UIAlertControllerStyleActionSheet];
-		for (NSString *word in words) {
-			BOOL now = [word isEqualToString:self.item.subkind];
-			NSString *title = now ? [OBSubkindTitle(word) stringByAppendingString:@" ✓"] : OBSubkindTitle(word);
-			[sheet addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault
-					handler:^(UIAlertAction *action) { [self saveSubkind:word]; }]];
-		}
-		[sheet addAction:[UIAlertAction actionWithTitle:@"Not set" style:UIAlertActionStyleDefault
-				handler:^(UIAlertAction *action) { [self saveSubkind:nil]; }]];
-		[sheet addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
-		sheet.popoverPresentationController.sourceView = b; // an iPad needs an anchor
-		sheet.popoverPresentationController.sourceRect = b.bounds;
-		[self presentViewController:sheet animated:YES completion:nil];
+		OBTypePickerViewController *picker = [[OBTypePickerViewController alloc] initWithKind:self.item.kind
+				subkinds:words current:self.item.subkind];
+		__weak OBItemViewController *weak = self;
+		// Picking the checked one saves too, as before: it makes Claude's word the user's, so a Tag again keeps it.
+		picker.onPick = ^(NSString *word) { [weak saveSubkind:word]; };
+		[self.navigationController pushViewController:picker animated:YES];
 	}];
 }
 
@@ -706,7 +772,7 @@ static NSString *OBScaleText(NSDictionary *tags, NSString *key, NSString *low, N
 		b.selected = on;
 		b.enabled = YES;
 		b.backgroundColor = on ? OBAccentColor() : OBCardColor();
-		[b setTitleColor:on ? UIColor.whiteColor : OBAccentColor() forState:UIControlStateNormal];
+		[b setTitleColor:on ? OBOnAccentColor() : OBAccentColor() forState:UIControlStateNormal];
 	}
 }
 
@@ -805,7 +871,7 @@ static NSString *OBScaleText(NSDictionary *tags, NSString *key, NSString *low, N
 	UIButton *b = self.seasonButtons[i];
 	b.selected = on;
 	b.backgroundColor = on ? OBAccentColor() : OBCardColor();
-	[b setTitleColor:on ? UIColor.whiteColor : OBAccentColor() forState:UIControlStateNormal];
+	[b setTitleColor:on ? OBOnAccentColor() : OBAccentColor() forState:UIControlStateNormal];
 }
 
 - (void)seasonTapped:(UIButton *)b {
@@ -966,7 +1032,7 @@ static NSString *OBScaleText(NSDictionary *tags, NSString *key, NSString *low, N
 - (UIButton *)deleteButton {
 	UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
 	[b setTitle:@"Delete item" forState:UIControlStateNormal];
-	[b setTitleColor:UIColor.redColor forState:UIControlStateNormal];
+	[b setTitleColor:OBWarningColor() forState:UIControlStateNormal];
 	b.titleLabel.font = [UIFont systemFontOfSize:17];
 	b.accessibilityIdentifier = @"delete_item";
 	[b addTarget:self action:@selector(askDelete:) forControlEvents:UIControlEventTouchUpInside];

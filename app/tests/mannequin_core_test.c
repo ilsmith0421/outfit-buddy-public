@@ -219,8 +219,9 @@ static void test_chain(void) {
 	CHECK(NEAR(s->y + s->h - p->y, 0.12f * p->w));
 	CHECK(NEAR(j->y, s->y));
 	CHECK(NEAR(j->w, s->w * 1.08f));
-	// One body: shoulders wider than the waist, the shoes narrower than the pants' hems.
-	CHECK(NEAR(s->w / p->w, 1.2f) && NEAR(f->w / p->w, 0.7f));
+	// One body: shoulders wider than the waist, the shoes as wide as the pants' hems (here the whole pants'
+	// width, the waist's) when that is within the tolerance of the body's pair width.
+	CHECK(NEAR(s->w / p->w, 1.2f) && NEAR(f->w / p->w, 1.0f));
 	// The stack fills the box, less its margin, one way and is centred in it.
 	float top = j->y < s->y ? j->y : s->y, bottom = f->y + f->h;
 	CHECK(NEAR(top - box.y, box.y + box.h - bottom));
@@ -237,8 +238,9 @@ static void test_chain(void) {
 	ob_mannequin_chain(narrow, box, shown, image);
 	CHECK(NEAR(j->w / s->w, 1.08f) && NEAR(s->w / p->w, 1.2f));
 	CHECK(NEAR(f->y, p->y + p->h) && NEAR(s->y + s->h - p->y, 0.12f * p->w));
-	// The shoes stay between half and all of the waist, however wide the hems.
-	CHECK(f->w <= p->w + 0.01f && f->w >= 0.5f * p->w - 0.01f);
+	// The shoes stay within the tolerance of the body's pair width, however wide the hems.
+	CHECK(f->w <= OB_BODY_SHOES * (1 + OB_SIZE_TOLERANCE) * p->w + 0.01f);
+	CHECK(f->w >= OB_BODY_SHOES * (1 - OB_SIZE_TOLERANCE) * p->w - 0.01f);
 
 	// Measured pieces: scaled by their body measures, not their whole width.
 	OBChainPiece measured[4];
@@ -247,19 +249,25 @@ static void test_chain(void) {
 	measured[OB_SHIRT].body_y = 150;   // the shoulder line under a hook
 	measured[OB_JACKET].body_w = 600;
 	measured[OB_JACKET].body_y = 300;  // under a hood
-	measured[OB_PANTS].body_w = 240;   // the waist, half the spread legs' width
+	measured[OB_PANTS].body_w = 400;   // the waist, narrower than the spread legs (pants 3 waists long)
 	measured[OB_PANTS].hem_w = 480;
 	CHECK(ob_mannequin_chain(measured, box, shown, image) == 4);
 	float ss = s->w / 800, sj = j->w / 900, sp = p->w / 480;
 	CHECK(NEAR(600 * sj, 1.08f * 400 * ss));            // jacket shoulders over the shirt's
-	CHECK(NEAR(240 * sp * 1.2f, 400 * ss));               // waist to shoulders as on a body
+	CHECK(NEAR(400 * sp * 1.2f, 400 * ss));               // waist to shoulders as on a body
 	CHECK(NEAR(j->y + 200 * sj, s->y + 50 * ss));         // shoulder lines meet
-	CHECK(NEAR(f->w, 240 * sp));                          // shoes capped at the waist (wide hems)
-	// The shoes follow the hems: narrow cuffs, narrower shoes.
-	measured[OB_PANTS].hem_w = 300;
+	// Shoes capped at the body's pair width and its tolerance (hems 1.2 waists).
+	CHECK(NEAR(f->w, OB_BODY_SHOES * (1 + OB_SIZE_TOLERANCE) * 400 * sp));
+	// The shoes follow the hems inside the tolerance: narrower cuffs, narrower shoes.
+	measured[OB_PANTS].hem_w = 340;
 	ob_mannequin_chain(measured, box, shown, image);
 	sp = p->w / 480;
-	CHECK(NEAR(f->w, 0.7f * 300 * sp));
+	CHECK(NEAR(f->w, 340 * sp));
+	// A waist measured far too narrow cannot make the pants longer than OB_BODY_PANTS_MAX waists.
+	measured[OB_PANTS].body_w = 120;
+	ob_mannequin_chain(measured, box, shown, image);
+	CHECK(NEAR(p->h / (400 * s->w / 800 / 1.2f), OB_BODY_PANTS_MAX)); // the body's waist: the shirt's 400 / 1.2
+	measured[OB_PANTS].body_w = 400;
 	// Sleeves laid out unevenly: the shirt is centred by its shoulders, so the jacket still covers both.
 	measured[OB_SHIRT].body_x = 400;   // the shoulders' centre, left of the visible part's (500)
 	measured[OB_JACKET].body_x = 500;
@@ -346,7 +354,8 @@ static void mask_clear(Mask *m, float u, float ox, float oy, float x0, float y0,
 static Mask tee_mask(float u, float margin) {
 	Mask m = mask_new((int)(100 * u + 2 * margin), (int)(100 * u + 2 * margin));
 	mask_fill(&m, u, margin, margin, 49, 2, 51, 10);  // the hook
-	mask_fill(&m, u, margin, margin, 30, 10, 70, 98); // the body, shoulder to hem
+	// The body, shoulder to hem: 40 wide and 60 long, as a real tee's torso (B11: 0.55-0.8 of its length).
+	mask_fill(&m, u, margin, margin, 30, 10, 70, 70);
 	mask_fill(&m, u, margin, margin, 10, 12, 30, 35); // sleeves out
 	mask_fill(&m, u, margin, margin, 70, 12, 90, 35);
 	mask_clear(&m, u, margin, margin, 44, 10, 56, 14); // the neck

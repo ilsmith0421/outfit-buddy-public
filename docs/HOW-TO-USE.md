@@ -24,6 +24,10 @@ Start with at least a few shirts, two pairs of pants and two pairs of shoes. Pic
 
 Tap any item in the Closet.
 
+- **Kind:** the kind at the top (Jacket, Shirt...). Tap it to change it, for example when a jacket is really
+  a shirt. Then pick its type for the new kind. A kind you set stays, even when Claude tags it again.
+- **Type:** under the kind (V-neck, Oxford, Chinos...). Tap it for the kind's whole list, with a search
+  field at the top. **Not set** is at the bottom.
 - **Fix a tag:** change it and Save. Tags you set by hand are yours: Claude never overwrites them when it
   tags again.
 - **Status:** **Laundry** or **Unavailable** keeps it out of picks for now. **Retired** hides it for good
@@ -50,8 +54,10 @@ and the weather line shows what today's forecast means for it.
 The picker follows:
 
 - **the vibe's formality**, with every piece within two steps of the others
-- **color and style rules:** one bold piece at most, no clashing patterns, the belt matches the shoes, the
-  cuts balance, and materials suit the season
+- **color and style rules:** shirt and pants not the same color, the belt matches the shoes, no dress
+  shoes with shorts, no clashing patterns, the cuts balance ([the full list](fashion-rules.md))
+- **optional style points:** one bold piece at most, mixed textures, fabrics and colors for the season.
+  Of the three outfits, the one that meets the most is shown first
 - **the weather** for your town, if you set one: warmth, rain-safe shoes, and when a layer is needed
 - **repeat windows:** nothing worn too recently (see Settings)
 - **your likes, dislikes and rules** (below)
@@ -99,6 +105,7 @@ Then **Show the next outfit**.
 
 - **Repeat windows:** how many days a piece rests after you wear it, per kind (e.g. shirts 10, pants 2,
   shoes 0). 0 means any day.
+- **Theme:** Thrift Shop, Back Room or Linen. The app's colors and its pixel-art pictures change right away.
 - **Server address:** the computer the app talks to.
 
 On the computer you can run `./setup.sh` again to change your town (weather), birth year or style. Or run

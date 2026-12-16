@@ -51,7 +51,7 @@ class PastWearsSourceTest(unittest.TestCase):
         self.assertIn("photoForItem:shirt thumbnail:YES", cell)
 
     def test_empty_list(self):
-        self.assertIn('OBEmptyLabel(@"No wears yet")', self.screen)
+        self.assertIn('OBEmptySpotLabel(@"No wears yet", @"basket")', self.screen)  # F61c: with its spot
 
     def test_swipe_asks_then_deletes(self):
         body = method(self.screen, "- (void)tableView:(UITableView *)tv commitEditingStyle:")

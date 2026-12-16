@@ -117,6 +117,7 @@ static long OBId(id v) { return [v isKindOfClass:NSNumber.class] ? [v longValue]
 	OBItem *it = self.items[indexPath.row];
 	long days = [self.days[@(it.itemID)] longValue];
 	cell.textLabel.text = it.name;
+	cell.textLabel.textColor = OBInkColor();
 	NSString *when = self.neverWorn[@(it.itemID)] ?
 			[NSString stringWithFormat:@"Never worn, added %ld days ago", days] :
 			[NSString stringWithFormat:@"Not worn in %ld days", days];

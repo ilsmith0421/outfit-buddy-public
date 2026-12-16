@@ -28,8 +28,13 @@ def tags(color, warmth=2, neutral=True, pattern="solid", rain=True):
             "formality": 3, "warmth": warmth, "ok_in_rain": rain, "seasons": ["fall"], "vibes": ["casual"]}
 
 
+# Every optional rule marked (F55a), so a fixture reply is not asked again for its marks.
+ALL_MARKS = {str(n): {"mark": "met", "reason": None} for n in picker.SOFT_RULE_IDS}
+
+
 def outfit(shirt, pants, shoes, jacket=None, why="goes together"):
-    return {"shirt": shirt, "pants": pants, "shoes": shoes, "jacket": jacket, "why": why}
+    return {"shirt": shirt, "pants": pants, "shoes": shoes, "jacket": jacket, "why": why,
+            "soft_rules": ALL_MARKS}
 
 
 def reply(main, *alternates):
@@ -128,10 +133,11 @@ class PickerTest(PickerBase):
         self.steps(reply(dressed, swapped, self.alts()[1]), reply(dressed, *self.alts()))
         out = self.pick()
         prompts = self.prompts()
-        self.assertIn("add a belt when the pants take one", prompts[0])
+        self.assertIn("a belt is required when the pants have belt loops", prompts[0])
         self.assertIn("brown leather with brown shoes, black with black", prompts[0])
         self.assertIn("add a watch when it suits the vibe", prompts[0])
-        self.assertIn('"belt", "watch": an item id each, or null for none (never required)', prompts[0])
+        self.assertIn('"belt", "watch": an item id each, or null for none (a belt is required only with '
+                      'belt-loop pants', prompts[0])
         self.assertNotIn("no belt or watch is available", prompts[0])
         self.assertEqual(len(prompts), 2)
         self.assertIn("belt: item %d is a watch, not a belt" % watch, prompts[1])
@@ -498,7 +504,8 @@ class AlsoAsTest(PickerBase):
         self.addCleanup(weather.stop)
         add = self.closet.add_item
         # An overshirt (a shirt also worn as a layer) and a light cardigan (a jacket also worn as the shirt).
-        self.overshirt = add("shirt", "o1.jpg", dict(tags("olive", warmth=3, neutral=False), also_as="jacket"))["id"]
+        # Neutral olive: over the green plaid it is not a second statement piece (optional rule 13, F55b).
+        self.overshirt = add("shirt", "o1.jpg", dict(tags("olive", warmth=3), also_as="jacket"))["id"]
         self.cardigan = add("jacket", "c1.jpg", dict(tags("oatmeal", warmth=2), also_as="shirt"))["id"]
 
     def test_picked_and_saved_as_the_jacket_over_another_shirt(self):
@@ -843,7 +850,7 @@ class VarietyTest(PickerBase):
         super().setUp()
         add = self.closet.add_item
         self.oxford_a, self.oxford_b, self.oxford_c = (
-            add("shirt", "o%d.jpg" % n, dict(tags(c), subkind="button-down", formality=6))["id"]
+            add("shirt", "o%d.jpg" % n, dict(tags(c), subkind="button-down", formality=5))["id"]  # F40: within 2 of the pants
             for n, c in enumerate(("blue", "white", "pink")))
         self.tee = add("shirt", "t1.jpg", dict(tags("black"), subkind="t-shirt"))["id"]
 
@@ -925,6 +932,332 @@ class VarietyTest(PickerBase):
         # same[0] is the first valid main pick; same[1] shares its shoes, so the others come first.
         self.assertEqual(out["why"], "dressed up")
         self.assertEqual([a["outfit"]["shoes"] for a in out["alternates"]], [self.shoes_c, self.shoes_b])
+
+
+class DressShoesTest(PickerBase):
+    """B13: a laid-back pick (formality 3-5) with dress shoes in it is sent back; casual (1-6) keeps them."""
+
+    def setUp(self):
+        super().setUp()
+        # Like item 78, the tan brown dress shoes: formality 6, above laid-back's 3-5.
+        self.dress = self.closet.add_item("shoes", "f4.jpg", dict(tags("tan"), subkind="dress-shoes",
+                                                                   formality=6))["id"]
+
+    def with_dress_shoes(self):
+        return [outfit(self.shirt_new, self.pants_b, self.dress, why="dressed up"),
+                outfit(self.shirt_new, self.pants_b, self.shoes_b, why="everyday"),
+                outfit(self.shirt_new, self.pants_b, self.shoes_c, why="relaxed")]
+
+    def without(self):
+        return [outfit(self.shirt_new, self.pants_b, self.shoes_a, why="dressed up")] + self.with_dress_shoes()[1:]
+
+    def test_laid_back_with_dress_shoes_is_sent_back(self):
+        self.steps(reply(*self.with_dress_shoes()), reply(*self.without()))
+        out = self.pick("laid-back")
+        prompts = self.prompts()
+        self.assertEqual(len(prompts), 2)
+        self.assertIn("shoes %d are dress shoes: laid-back wants formality 3-5" % self.dress, prompts[1])
+        self.assertNotIn(self.dress, [o["outfit"]["shoes"] for o in [out] + out["alternates"]])
+
+    def test_casual_keeps_dress_shoes(self):
+        self.steps(reply(*self.with_dress_shoes()))
+        out = self.pick("casual")
+        self.assertEqual(len(self.prompts()), 1)
+        self.assertEqual(out["outfit"]["shoes"], self.dress)
+
+    def test_shoes_above_the_range_count_as_dress_shoes(self):
+        loafers =self.closet.add_item("shoes", "f5.jpg", dict(tags("brown"), subkind="loafers", formality=7))["id"]
+        items = self.closet.list_items()
+        o = picker.read_outfit(outfit(self.shirt_new, self.pants_b, loafers))[0]
+        self.assertEqual([b["rule"] for b in picker.dress_shoes_broken(o, items, "lounge")], ["dress_shoes"])
+        self.assertEqual(picker.dress_shoes_broken(o, items, "date night"), [])
+        self.assertEqual(picker.dress_shoes_broken(o, items, "my own words"), [])
+
+    def test_chosen_shoes_and_a_closet_with_no_shoes_in_range_pass(self):
+        items = self.closet.list_items()
+        o = picker.read_outfit(outfit(self.shirt_new, self.pants_b, self.dress))[0]
+        self.assertEqual(len(picker.dress_shoes_broken(o, items, "laid-back")), 1)
+        self.assertEqual(picker.dress_shoes_broken(o, items, "laid-back", chosen=[self.dress]), [])
+        only_dress = [i for i in items if i["kind"] != "shoes" or i["id"] == self.dress]
+        self.assertEqual(picker.dress_shoes_broken(o, only_dress, "laid-back"), [])
+        # Shoes below the range (running shoes, formality 1) are not in range either.
+        runners = dict(tags("white"), subkind="running-shoes", formality=1)
+        below = only_dress + [dict(id=999, kind="shoes", status="available", tags=runners)]
+        self.assertEqual(picker.dress_shoes_broken(o, below, "laid-back"), [])
+        # The user's own words get "this vibe" in the message.
+        self.assertIn("this vibe wants formality 3-5",
+                      picker.dress_shoes_broken(o, items, "laid back with brown jeans")[0]["message"])
+        # Shoes that can't be worn today don't count as shoes in range.
+        self.assertEqual(picker.dress_shoes_broken(o, items, "laid-back", wearable={self.dress}), [])
+
+    def test_variety_note_names_dress_shoes_only_when_the_range_allows_them(self):
+        self.assertNotIn("dress shoes", picker.variety_note("laid-back"))
+        self.assertIn("dressiest pieces in range", picker.variety_note("laid-back"))  # B14: shoes and shirt
+        self.assertIn("dress shoes", picker.variety_note("casual"))
+        self.assertIn("dress shoes", picker.variety_note("my own words"))
+
+
+class BeltTest(PickerBase):
+    """F64: pants with belt loops take a belt when the closet has one that can be worn today."""
+
+    def set_subkind(self, item_id, subkind):
+        item = self.closet.get_item(item_id)
+        self.closet.update_item(item_id, tags=dict(item["tags"], subkind=subkind))
+
+    def add_belt(self):
+        return self.closet.add_item("belt", "b1.jpg", dict(tags("brown"), material="leather"))["id"]
+
+    def test_jeans_with_no_belt_are_sent_back(self):
+        self.set_subkind(self.pants_b, "jeans")
+        belt = self.add_belt()
+        belted = [dict(o, belt=belt) for o in [self.good()] + self.alts()]
+        self.steps(self.full(), reply(*belted))
+        out = self.pick()
+        prompts = self.prompts()
+        self.assertIn("a belt is required when the pants have belt loops", prompts[0])
+        self.assertEqual(len(prompts), 2)
+        self.assertIn("pants %d are jeans, which have belt loops: add a belt" % self.pants_b, prompts[1])
+        self.assertEqual([o["outfit"]["belt"] for o in [out] + out["alternates"]], [belt] * 3)
+
+    def test_joggers_need_no_belt(self):
+        self.set_subkind(self.pants_b, "joggers")
+        self.add_belt()
+        self.steps(self.full())
+        out = self.pick()
+        self.assertEqual(len(self.prompts()), 1)
+        self.assertIsNone(out["outfit"]["belt"])
+
+    def test_a_closet_with_no_belt_still_gets_an_outfit(self):
+        self.set_subkind(self.pants_b, "jeans")
+        self.steps(self.full())
+        out = self.pick()
+        self.assertEqual(len(self.prompts()), 1)
+        self.assertIsNone(out["outfit"]["belt"])
+        self.assertIn("Both are optional", self.prompts()[0])
+
+    def test_rule_cases(self):
+        self.set_subkind(self.pants_b, "chinos")
+        belt = self.add_belt()
+        items = self.closet.list_items()
+        o = picker.read_outfit(self.good())[0]
+        self.assertEqual([b["rule"] for b in picker.belt_broken(o, items)], ["needs_belt"])
+        # The user's chosen pants still need a belt.
+        self.assertEqual(len(picker.belt_broken(o, items, chosen=[self.pants_b])), 1)
+        self.assertEqual(picker.belt_broken(dict(o, belt=belt), items), [])
+        # A belt that can't be worn today, or is in the laundry, doesn't count.
+        self.assertEqual(picker.belt_broken(o, items, wearable=set()), [])
+        self.assertEqual(len(picker.belt_broken(o, items, wearable=set(), chosen=[belt])), 1)
+        laundry = [dict(i, status="laundry") if i["id"] == belt else i for i in items]
+        self.assertEqual(picker.belt_broken(o, laundry), [])
+        # Untagged pants and the unclear subkinds take none.
+        for sub in (None, "shorts", "linen-pants", "sweatpants", "swim-trunks"):
+            plain = [dict(i, tags=dict(i["tags"], subkind=sub)) if i["id"] == self.pants_b else i for i in items]
+            self.assertEqual(picker.belt_broken(o, plain), [], sub)
+
+
+class RelaxedVibeTest(PickerBase):
+    """B14: a relaxed vibe stays relaxed. Pieces above the vibe's formality top are sent back when the closet
+    has one in range; laid-back (3-5) takes no button-down, oxford or dress shirt; a vibe whose range starts
+    at 4 or below has a tee in one of its three outfits. The closet is the user's real pieces from 2026-12-16."""
+
+    def setUp(self):
+        super().setUp()
+        for item in self.closet.list_items():  # the base closet's pieces are all formality 3: put them away
+            self.closet.update_item(item["id"], status="retired")
+        add = self.closet.add_item
+
+        def piece(kind, sub, formality, color, material="cotton"):
+            extra = dict(formality=formality, material=material)
+            if sub:
+                extra["subkind"] = sub
+            return add(kind, "%s-%s.jpg" % (kind, color), dict(tags(color), **extra))["id"]
+
+        # Shirts (real id in the name).
+        self.bd26 = piece("shirt", "button-down", 6, "charcoal grey")
+        self.lst19 = piece("shirt", "long-sleeve-tee", 4, "dark green")
+        self.tee4 = piece("shirt", "t-shirt", 4, "cream")
+        self.ox30 = piece("shirt", "oxford", 6, "navy")
+        self.lst102 = piece("shirt", "long-sleeve-tee", 3, "navy")
+        self.henley15 = piece("shirt", "henley", 5, "dark green")
+        self.henley16 = piece("shirt", "henley", 5, "beige")
+        self.bd31 = piece("shirt", "button-down", 5, "grey")
+        self.sweater101 = piece("shirt", "sweater", 4, "charcoal")
+        # Pants.
+        self.cords69 = piece("pants", "corduroys", 5, "tan", "corduroy")
+        self.jeans64 = piece("pants", "jeans", 4, "washed black", "denim")
+        self.cargo63 = piece("pants", "cargo", 4, "charcoal grey")
+        self.jeans67 = piece("pants", "jeans", 4, "brown", "denim")
+        # Shoes.
+        self.sn74 = piece("shoes", "sneakers", 4, "cream", "leather")
+        self.sn73 = piece("shoes", "sneakers", 4, "off-white", "suede")
+        self.sn77 = piece("shoes", "sneakers", 3, "taupe", "suede")
+        self.sn76 = piece("shoes", "sneakers", 4, "navy", "suede")
+        self.dress78 = piece("shoes", "dress-shoes", 6, "tan brown", "leather")
+        # Jackets, belts, the watch.
+        self.sw92 = piece("jacket", "sweatshirt", 5, "grey", "knit")
+        self.sw84 = piece("jacket", "sweatshirt", 4, "black", "fleece")
+        self.sw93 = piece("jacket", "sweatshirt", 3, "forest green", "fleece")
+        self.hood90 = piece("jacket", "hoodie", 2, "tan")
+        self.belt82 = piece("belt", None, 5, "tan", "leather")
+        self.belt79 = piece("belt", None, 5, "brown", "leather")
+        self.watch100 = piece("watch", None, 6, "brown", "leather")
+
+    def o(self, shirt, pants, shoes, jacket=None, belt=None, watch=None, why="goes together"):
+        return dict(outfit(shirt, pants, shoes, jacket, why=why), belt=belt, watch=watch)
+
+    def set_103(self):
+        """Laid-back outfits 103-105 as Claude gave them: button-down 26 (formality 6) is the dressed-up one."""
+        return [self.o(self.bd26, self.cords69, self.sn74, self.sw92, self.belt82, self.watch100, "dressed up"),
+                self.o(self.lst19, self.jeans64, self.sn73, self.sw84, self.belt79, why="everyday"),
+                self.o(self.tee4, self.cargo63, self.sn77, self.sw93, self.belt82, why="relaxed")]
+
+    def set_94(self):
+        """Laid-back outfits 94-96 (each with a belt, as F64 now asks): oxford 30 (formality 6) with dress
+        shoes 78."""
+        return [self.o(self.ox30, self.jeans67, self.dress78, self.sw92, self.belt82, self.watch100, "dressed up"),
+                self.o(self.lst102, self.jeans67, self.sn76, self.hood90, self.belt79, why="relaxed"),
+                self.o(self.henley15, self.jeans67, self.sn74, None, self.belt82, self.watch100, "everyday")]
+
+    def shown(self, out):
+        return [o["outfit"] for o in [out] + out["alternates"]]
+
+    # The real laid-back sets, replayed (these failed before the fix)
+
+    def test_laid_back_set_103_sends_back_button_down_26(self):
+        fixed = [self.o(self.henley16, self.cords69, self.sn74, self.sw92, self.belt82, why="dressed up")] + \
+            self.set_103()[1:]
+        self.steps(reply(*self.set_103()), reply(*fixed))
+        out = self.pick("laid-back")
+        prompts = self.prompts()
+        self.assertEqual(len(prompts), 2)
+        self.assertIn("shirt %d is formality 6: laid-back wants formality 3-5" % self.bd26, prompts[1])
+        self.assertNotIn(self.bd26, [o["shirt"] for o in self.shown(out)])
+
+    def test_laid_back_set_94_sends_back_oxford_30(self):
+        fixed = [self.o(self.henley16, self.jeans67, self.sn77, self.sw92, self.belt82, why="dressed up")] + \
+            self.set_94()[1:]
+        self.steps(reply(*self.set_94()), reply(*fixed))
+        out = self.pick("laid-back")
+        prompts = self.prompts()
+        self.assertEqual(len(prompts), 2)
+        self.assertIn("shirt %d is formality 6: laid-back wants formality 3-5" % self.ox30, prompts[1])
+        self.assertNotIn(self.ox30, [o["shirt"] for o in self.shown(out)])
+
+    def test_laid_back_button_down_31_tagged_5_is_sent_back(self):
+        with_31 = [self.o(self.bd31, self.cords69, self.sn74, self.sw92, self.belt82, why="dressed up")] + \
+            self.set_103()[1:]
+        fixed = [self.o(self.henley16, self.cords69, self.sn74, self.sw92, self.belt82, why="dressed up")] + \
+            self.set_103()[1:]
+        self.steps(reply(*with_31), reply(*fixed))
+        out = self.pick("laid-back")
+        prompts = self.prompts()
+        self.assertEqual(len(prompts), 2)
+        self.assertIn("shirt %d is a button-down" % self.bd31, prompts[1])
+        self.assertNotIn(self.bd31, [o["shirt"] for o in self.shown(out)])
+
+    def test_casual_set_with_no_tee_is_sent_back(self):
+        # Casual's dressed-up look keeps button-down 26 and dress shoes 78 (the user likes them with casual).
+        no_tee = [self.o(self.bd26, self.jeans67, self.dress78, self.sw92, self.belt79, self.watch100, "dressed up"),
+                  self.o(self.henley16, self.jeans64, self.sn76, self.sw84, self.belt82, why="everyday"),
+                  self.o(self.sweater101, self.cargo63, self.sn74, None, self.belt82, why="relaxed")]
+        with_tee = no_tee[:2] + [self.o(self.tee4, self.cargo63, self.sn74, self.sw93, self.belt82, why="relaxed")]
+        self.steps(reply(*no_tee), reply(*with_tee))
+        out = self.pick("casual")
+        prompts = self.prompts()
+        self.assertEqual(len(prompts), 2)
+        self.assertIn("none of the 3 outfits is built on a tee", prompts[1])
+        shown = self.shown(out)
+        self.assertIn(self.tee4, [o["shirt"] for o in shown])
+        self.assertIn(self.bd26, [o["shirt"] for o in shown])
+        self.assertIn(self.dress78, [o["shoes"] for o in shown])
+
+    # The rules one by one
+
+    def test_too_formal_cases(self):
+        items = self.closet.list_items()
+        o = picker.read_outfit(self.set_103()[0])[0]
+        self.assertEqual([b["item"] for b in picker.too_formal_broken(o, items, "laid-back")], [self.bd26])
+        # Casual (1-6), date night and words naming no formality keep it.
+        for vibe in ("casual", "date night", "my own words"):
+            self.assertEqual(picker.too_formal_broken(o, items, vibe), [], vibe)
+        # The user's own words that map to laid-back are checked too.
+        self.assertEqual(len(picker.too_formal_broken(o, items, "laid back with brown jeans")), 1)
+        # The user's chosen shirt is exempt.
+        self.assertEqual(picker.too_formal_broken(o, items, "laid-back", chosen=[self.bd26]), [])
+        # The watch (formality 6) is the only one: nothing in range to swap it for.
+        self.assertNotIn("watch", [b["kind"] for b in picker.too_formal_broken(o, items, "laid-back")])
+        # No shirt in range that can be worn today: the outfit stands.
+        self.assertEqual(picker.too_formal_broken(o, items, "laid-back", wearable={self.bd26, self.ox30}), [])
+        # An untagged shirt counts as in range.
+        shirts_out = [i for i in items if i["kind"] != "shirt" or i["id"] == self.bd26]
+        self.assertEqual(picker.too_formal_broken(o, shirts_out, "laid-back"), [])
+        untagged = dict(id=999, kind="shirt", status="available", tags={"main_color": "white"})
+        self.assertEqual(len(picker.too_formal_broken(o, shirts_out + [untagged], "laid-back")), 1)
+        # A shirt below the range is not in range.
+        low = dict(id=998, kind="shirt", status="available", tags={"formality": 1, "subkind": "t-shirt"})
+        self.assertEqual(picker.too_formal_broken(o, shirts_out + [low], "laid-back"), [])
+
+    def test_too_formal_jacket_in_a_vibe_up_to_6(self):
+        items = self.closet.list_items()
+        # Button-down 26 worn open as the jacket (casual outfit 85): casual takes it, school too (3-6).
+        o = picker.read_outfit(self.o(self.henley15, self.cords69, self.dress78, self.bd26, self.belt79))[0]
+        self.assertEqual(picker.too_formal_broken(o, items, "casual"), [])
+        self.assertEqual(picker.too_formal_broken(o, items, "school"), [])
+        blazer = self.closet.add_item("jacket", "blazer.jpg", dict(tags("navy"), subkind="blazer",
+                                                                     formality=8))["id"]
+        items = self.closet.list_items()
+        o = dict(o, jacket=blazer)
+        self.assertEqual([b["item"] for b in picker.too_formal_broken(o, items, "casual")], [blazer])
+
+    def test_dressy_shirt_cases(self):
+        items = self.closet.list_items()
+        o = picker.read_outfit(self.o(self.bd31, self.cords69, self.sn74, None, self.belt82))[0]
+        self.assertEqual([b["rule"] for b in picker.dressy_shirt_broken(o, items, "laid-back")],
+                         ["dressy_shirt"])
+        self.assertEqual(len(picker.dressy_shirt_broken(o, items, "outdoors")), 1)
+        # Casual (tops out at 6) and night out keep button-downs.
+        self.assertEqual(picker.dressy_shirt_broken(o, items, "casual"), [])
+        self.assertEqual(picker.dressy_shirt_broken(o, items, "night out"), [])
+        self.assertEqual(picker.dressy_shirt_broken(o, items, "laid-back", chosen=[self.bd31]), [])
+        # Only button-downs and oxfords that can be worn today: nothing else to wear.
+        self.assertEqual(picker.dressy_shirt_broken(o, items, "laid-back", wearable={self.bd31, self.ox30}), [])
+        # A button-down above the top is too_formal_broken()'s, not reported twice.
+        o26 = picker.read_outfit(self.set_103()[0])[0]
+        self.assertEqual(picker.dressy_shirt_broken(o26, items, "laid-back"), [])
+
+    def test_tee_cases(self):
+        items = self.closet.list_items()
+        read = lambda outs: [picker.read_outfit(x)[0] for x in outs]  # noqa: E731
+        no_tee = read([self.o(self.henley15, self.cords69, self.sn74, None, self.belt82),
+                       self.o(self.henley16, self.jeans64, self.sn73, None, self.belt79),
+                       self.o(self.sweater101, self.cargo63, self.sn77, None, self.belt82)])
+        self.assertEqual([b["rule"] for b in picker.tee_broken(no_tee, items, "laid-back")], ["tee"])
+        for vibe in ("casual", "lounge", "outdoors", "school", "night out", "laid back with brown jeans"):
+            self.assertEqual(len(picker.tee_broken(no_tee, items, vibe)), 1, vibe)
+        # Ranges starting above 4, and words naming no formality, ask for no tee.
+        for vibe in ("date night", "smart casual", "work", "my own words"):
+            self.assertEqual(picker.tee_broken(no_tee, items, vibe), [], vibe)
+        # One tee in the set is enough; fewer than three outfits is not a set yet.
+        with_tee = no_tee[:2] + read([self.o(self.lst102, self.cargo63, self.sn77, None, self.belt82)])
+        self.assertEqual(picker.tee_broken(with_tee, items, "laid-back"), [])
+        self.assertEqual(picker.tee_broken(no_tee[:2], items, "laid-back"), [])
+        # The user chose the shirt; no tee can be worn today; or the only tees are out of range.
+        self.assertEqual(picker.tee_broken(no_tee, items, "laid-back", chosen=[self.henley15]), [])
+        self.assertEqual(picker.tee_broken(no_tee, items, "laid-back",
+                                           wearable={i["id"] for i in items} - {self.tee4, self.lst19,
+                                                                                self.lst102}), [])
+        self.assertEqual(picker.tee_broken(no_tee, items, "lounge",
+                                           wearable={i["id"] for i in items} - {self.lst102}), [])
+
+    def test_variety_note_for_relaxed_vibes(self):
+        laid_back = picker.variety_note("laid-back")
+        self.assertIn("the dressiest pieces in range (formality 3-5)", laid_back)
+        self.assertNotIn("button-down, oxford or polo", laid_back)
+        self.assertIn("at least one of the three outfits is built on a tee", laid_back)
+        casual = picker.variety_note("casual")
+        self.assertIn("button-down, oxford or polo", casual)
+        self.assertIn("at least one of the three outfits is built on a tee", casual)
+        self.assertNotIn("at least one of the three outfits is built on a tee", picker.variety_note("date night"))
 
 
 if __name__ == "__main__":

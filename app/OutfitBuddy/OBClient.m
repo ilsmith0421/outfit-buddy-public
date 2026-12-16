@@ -291,6 +291,10 @@ static SecCertificateRef OBHomeCA(void) {
 			done:done];
 }
 
+- (void)changeKindOfItem:(long)itemID to:(NSString *)kind done:(void (^)(OBItem *, NSError *))done {
+	[self changeItem:itemID fields:@{@"kind": kind} done:done];
+}
+
 - (void)retagItem:(long)itemID done:(void (^)(OBItem *, NSError *))done {
 	[self itemRequest:[self request:@"POST" path:[NSString stringWithFormat:@"/items/%ld/retag", itemID] json:nil]
 			done:done];
@@ -318,6 +322,20 @@ static SecCertificateRef OBHomeCA(void) {
 		}
 		done(error);
 	}];
+}
+
+- (void)addRule:(NSDictionary *)body done:(void (^)(NSDictionary *, NSError *))done {
+	[self send:[self request:@"POST" path:@"/rules/confirm" json:body] done:^(id json, NSError *error) {
+		done([json isKindOfClass:NSDictionary.class] ? json : nil, error);
+	}];
+}
+
+- (void)addNoteRule:(NSString *)text done:(void (^)(NSDictionary *, NSError *))done {
+	[self addRule:@{@"type": @"note", @"text": text} done:done];
+}
+
+- (void)addNeverPair:(long)first with:(long)second done:(void (^)(NSDictionary *, NSError *))done {
+	[self addRule:@{@"type": @"never_pair", @"items": @[@(first), @(second)]} done:done];
 }
 
 - (void)wearsInLastDays:(long)days done:(void (^)(NSArray<NSDictionary *> *, NSError *))done {

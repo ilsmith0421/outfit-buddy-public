@@ -17,7 +17,11 @@ OutfitBuddy_FILES = main.m OBCore.c OBClient.m OBScreen.m OBClosetViewController
 	OBFavoritesViewController.m OBRulesViewController.m OBTheme.m OBCutoutCore.c OBCutout.m \
 	OBPhotoCore.c OBMannequinCore.c OBMannequinView.m
 OutfitBuddy_FILES += OBPastWearsViewController.m
+OutfitBuddy_FILES += OBThemeCore.c
+OutfitBuddy_FILES += OBTypePickerViewController.m
+OutfitBuddy_FILES += OBPixelArt.m
 OutfitBuddy_FRAMEWORKS = UIKit Foundation Security AVFoundation Vision CoreVideo ImageIO
+OutfitBuddy_FRAMEWORKS += QuartzCore
 OutfitBuddy_CFLAGS = -fobjc-arc -Wall -Werror
 
 include $(THEOS_MAKE_PATH)/application.mk

@@ -2,6 +2,7 @@
 // fallback), newest first, each with small photos of its pieces, the vibe and the day it was liked. Tap one for
 // the stacked outfit and Wearing this today; swipe to take it off the list. The photos come from GET /items.
 #import "OBOutfitScreens.h"
+#import "OBPixelArt.h"
 
 @interface OBFavoriteViewController : OBScreen
 - (instancetype)initWithOutfit:(OBOutfit *)outfit;
@@ -26,7 +27,8 @@
 	self.table.rowHeight = 96;
 	self.table.tableFooterView = [UIView new];
 	[self.view addSubview:self.table];
-	self.empty = OBEmptyLabel(@"No favorites yet.\nTap Like on an outfit you love and it shows up here.");
+	self.empty = OBEmptySpotLabel(@"No favorites yet.\nTap Like on an outfit you love and it shows up here.",
+			@"hanger");
 	self.table.backgroundView = self.empty;
 }
 
@@ -130,7 +132,7 @@
 	if (o.pieces.count < o.ids.count)
 		[s appendAttributedString:[[NSAttributedString alloc] initWithString:@"\nA piece was deleted"
 				attributes:@{NSFontAttributeName: [UIFont systemFontOfSize:13],
-					NSForegroundColorAttributeName: [UIColor colorWithRed:0.75 green:0.25 blue:0 alpha:1]}]];
+					NSForegroundColorAttributeName: OBWarningColor()}]];
 	text.attributedText = s;
 	return cell;
 }

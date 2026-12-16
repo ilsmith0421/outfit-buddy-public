@@ -90,7 +90,7 @@ class MannequinViewTest(unittest.TestCase):
     def test_form_colours_in_the_theme(self):
         theme = read("OBTheme.m")
         for name in ("OBFormColor", "OBFormLightColor", "OBFormShadeColor", "OBStandColor"):
-            self.assertIn("UIColor *%s(void) { return OBHex(0x" % name, theme)
+            self.assertIn("UIColor *%s(void) { return OBToken(OB_TOKEN_" % name, theme)  # F60: from the theme
 
 
 if __name__ == "__main__":

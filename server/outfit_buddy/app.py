@@ -174,8 +174,8 @@ def patch_item(req):
                        + ", ".join(sorted(unknown)))
     if not body:
         raise ApiError(400, "give tags, status and/or kind")
-    if "kind" in body and body["kind"] not in db.KINDS:
-        raise ApiError(400, "kind must be one of: " + ", ".join(db.KINDS))
+    if "kind" in body and body["kind"] is not None and body["kind"] not in db.KINDS:
+        raise ApiError(400, "kind must be one of: " + ", ".join(db.KINDS) + ", or null to give it back to Claude")
     if "tags" in body and body["tags"] is None:
         raise ApiError(400, "tags must be a JSON object")
     if "status" in body and body["status"] is None:
@@ -185,16 +185,25 @@ def patch_item(req):
                                 or not all(isinstance(k, str) for k in named)):
         raise ApiError(400, "hand_tags must be a list of tag keys, sent with tags")
     with req.closet.lock:  # one lock, so a tagging result cannot land between the two writes
-        if "kind" in body:  # the user names the kind by hand (an item tagging left "unknown", or a wrong one)
+        release = "kind" in body and body["kind"] is None  # F62: kind null gives the kind back to Claude
+        if "kind" in body and not release:  # the user names the kind by hand (an item tagging left "unknown", or a wrong one)
             tagging.set_kind(req.closet, item_id(req), body["kind"])
         tags = body.get("tags")
         if tags is not None:
             before = req.closet.get_item(item_id(req))
             tags = tagging.check_hand_tags(tags, before["kind"])
+            if "kind" in body and not release and "kind" in tags:  # the kind tag says the kind he sent (F56)
+                tags["kind"] = body["kind"]
+            elif release and "kind" in tags:  # F62: letting go changes no kind, so the tag says the item's
+                tags["kind"] = before["kind"]
         item = req.closet.update_item(item_id(req), tags=tags, status=body.get("status"))
         if tags is not None:  # the keys the user set are his: a Retag never replaces them
             keys = tagging.changed_keys(before["tags"], tags) | set(named)
+            if release:
+                keys.discard("kind")
             item = tagging.mark_hand(req.closet, item["id"], keys)
+        if release:  # last, so a kind tag sent beside it does not keep the kind his
+            item = tagging.release_kind(req.closet, item["id"])
     return 200, item
 
 

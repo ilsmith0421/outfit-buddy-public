@@ -1,0 +1,15 @@
+{
+  "piece": "banner",
+  "pixel_pt": 2,
+  "size_pt": [
+    360,
+    120
+  ],
+  "resizing": "none",
+  "themes": [
+    "thrift",
+    "backroom",
+    "linen"
+  ],
+  "files": "banner_<theme>@2x.png, banner_<theme>@3x.png"
+}

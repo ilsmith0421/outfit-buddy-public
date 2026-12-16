@@ -5,6 +5,7 @@
 #import "OBMannequinView.h"
 #import "OBScreens.h"
 #import "OBCutout.h"
+#import "OBPixelArt.h"
 #include "OBMannequinCore.h"
 
 @interface OBMannequinView ()
@@ -80,6 +81,9 @@ static int OBOpaqueBounds(UIImage *image, int kind, OBRect *out, OBChainPiece *b
 		self.canvas.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
 		self.canvas.contentMode = UIViewContentModeScaleToFill;
 		[self addSubview:self.canvas];
+		// The wood frame of the theme's pixel art over the picture, inside the view (it clips its corners);
+		// the pieces are drawn inside the wood (redrawFading). Not in Save picture.
+		OBArtFrameAround(self, 0);
 		[self addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tapped:)]];
 		self.isAccessibilityElement = YES;
 		[NSNotificationCenter.defaultCenter addObserver:self selector:@selector(cutoutChanged:)
@@ -177,7 +181,10 @@ static int OBOpaqueBounds(UIImage *image, int kind, OBRect *out, OBChainPiece *b
 	UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:size];
 	__block OBWornLayout drawn;
 	UIImage *image = [r imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
-		drawn = [self drawIn:CGRectInset(CGRectMake(0, 0, size.width, size.height), 12, 12) context:ctx.CGContext];
+		// Inside the wood frame (OBArtFrameAround in init), with a little of the page round the pieces.
+		CGFloat inset = OBArtFrameInset + 6;
+		drawn = [self drawIn:CGRectInset(CGRectMake(0, 0, size.width, size.height), inset, inset)
+				context:ctx.CGContext];
 	}];
 	_drawn = drawn; // taps go by what is on screen
 	if (!fade || !self.window) {

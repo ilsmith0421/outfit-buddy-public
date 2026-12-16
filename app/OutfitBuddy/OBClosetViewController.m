@@ -3,13 +3,27 @@
 // The + button adds an item.
 #import "OBScreens.h"
 #import "OBCutout.h"
+#import "OBPixelArt.h"
 
 // The caption strip under each photo in the grid.
 static const CGFloat OBCaptionHeight = 20;
 // The subkind line under the caption ("V-neck"), blank when the item has none.
 static const CGFloat OBSubkindHeight = 16;
-// The heading row of a section, and the empty box under it when the section has no items.
-static const CGFloat OBHeaderHeight = 44, OBEmptyBoxHeight = 72;
+// The heading row of a section, and the empty box under it when the section has no items (tall enough for its
+// 64 point empty-state spot).
+static const CGFloat OBHeaderHeight = 44, OBEmptyBoxHeight = 88, OBEmptySpotSize = 64;
+
+// The empty-state spot of an empty section, by kind: a hanger for jackets, folded shirts, the laundry basket for
+// pants and belts, a shoebox, the magnifier for watches.
+static NSString *OBEmptySpotForKind(int kind) {
+	switch (kind) {
+	case OB_JACKET: return @"hanger";
+	case OB_SHIRT: return @"shirts";
+	case OB_SHOES: return @"shoebox";
+	case OB_WATCH: return @"magnifier";
+	default: return @"basket";
+	}
+}
 
 // A grid cell: the 3:4 tile, a framed card (OBStyleTile) with the item's cut-out centred and fitted whole inside
 // it, or, until it has one, its photo cropped to the tile; under it the item's name in small capitals, or its
@@ -48,10 +62,10 @@ static const CGFloat OBHeaderHeight = 44, OBEmptyBoxHeight = 72;
 		[self.contentView addSubview:self.subkindLabel];
 		// The damage mark: a small red dot with a white ring in the photo's top right corner.
 		self.damageDot = [[UIView alloc] initWithFrame:CGRectMake(w - 18, 6, 12, 12)];
-		self.damageDot.backgroundColor = UIColor.redColor;
+		self.damageDot.backgroundColor = OBWarningColor();
 		self.damageDot.layer.cornerRadius = 6;
 		self.damageDot.layer.borderWidth = 1.5;
-		self.damageDot.layer.borderColor = UIColor.whiteColor.CGColor;
+		self.damageDot.layer.borderColor = OBCardColor().CGColor;
 		self.damageDot.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
 		self.damageDot.isAccessibilityElement = YES;
 		self.damageDot.accessibilityLabel = @"Damaged";
@@ -82,6 +96,8 @@ static BOOL OBIsDamaged(OBItem *it) {
 @interface OBSectionHeader : UICollectionReusableView
 @property (nonatomic, strong) UILabel *label;
 @property (nonatomic, strong) UILabel *empty;
+@property (nonatomic, strong) UIView *emptyBox;       // the cream box holding the spot and the words
+@property (nonatomic, strong) UIImageView *emptySpot; // the kind's empty-state spot, at the box's left
 @property (nonatomic, strong) UIButton *regrade; // its tag is the section's kind (OB_SHIRT, ...)
 @end
 
@@ -107,13 +123,21 @@ static const CGFloat OBRegradeWidth = 84;
 		line.autoresizingMask = UIViewAutoresizingFlexibleWidth;
 		line.backgroundColor = OBLineColor();
 		[self addSubview:line];
+		self.emptyBox = [[UIView alloc] initWithFrame:CGRectMake(16, OBHeaderHeight + 4, w - 32, OBEmptyBoxHeight - 16)];
+		OBStyleCard(self.emptyBox);
+		self.emptyBox.clipsToBounds = YES;
+		self.emptyBox.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+		[self addSubview:self.emptyBox];
+		CGFloat boxH = OBEmptyBoxHeight - 16, pad = (boxH - OBEmptySpotSize) / 2;
+		self.emptySpot = OBEmptySpot(@"basket", OBEmptySpotSize);
+		self.emptySpot.frame = CGRectMake(pad, pad, OBEmptySpotSize, OBEmptySpotSize);
+		[self.emptyBox addSubview:self.emptySpot];
+		CGFloat textX = pad + OBEmptySpotSize + 4;
 		self.empty = OBEmptyLabel(@"");
 		self.empty.font = OBSerifItalicFont(15);
-		OBStyleCard(self.empty);
-		self.empty.clipsToBounds = YES;
-		self.empty.frame = CGRectMake(16, OBHeaderHeight + 4, w - 32, OBEmptyBoxHeight - 16);
+		self.empty.frame = CGRectMake(textX, 0, w - 32 - textX - 12, boxH);
 		self.empty.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-		[self addSubview:self.empty];
+		[self.emptyBox addSubview:self.empty];
 	}
 	return self;
 }
@@ -166,6 +190,12 @@ static const CGFloat OBRegradeWidth = 84;
 	self.refresh = [UIRefreshControl new];
 	[self.refresh addTarget:self action:@selector(reload) forControlEvents:UIControlEventValueChanged];
 	self.grid.refreshControl = self.refresh;
+	// The theme's shop banner (pixel art) over the first section, scrolling with the grid.
+	self.grid.contentInset = UIEdgeInsetsMake(OBArtBannerHeight, 0, 0, 0);
+	UIImageView *banner = OBArtBanner();
+	banner.frame = CGRectMake(0, -OBArtBannerHeight, self.grid.bounds.size.width, OBArtBannerHeight);
+	banner.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+	[self.grid addSubview:banner];
 	[self.view addSubview:self.grid];
 	// One empty section per kind until the closet loads (the grid asks for all OB_KIND_COUNT at once).
 	NSMutableArray *empty = [NSMutableArray array];
@@ -477,7 +507,8 @@ static void OBSortBySubkind(NSMutableArray<OBItem *> *section) {
 	NSString *title = sectionKind < 0 ? @"Needs a kind" : @(ob_kind_section(sectionKind));
 	h.label.text = count ? [NSString stringWithFormat:@"%@ · %lu", title, (unsigned long)count] : title;
 	BOOL empty = [self sectionIsEmpty:indexPath.section];
-	h.empty.hidden = !empty;
+	h.emptyBox.hidden = !empty;
+	if (empty) h.emptySpot.image = OBArtImage([@"empty_" stringByAppendingString:OBEmptySpotForKind(sectionKind)]);
 	h.regrade.hidden = sectionKind < 0 || empty || !count;
 	h.regrade.enabled = !self.regradeBatch;
 	h.regrade.tag = sectionKind;

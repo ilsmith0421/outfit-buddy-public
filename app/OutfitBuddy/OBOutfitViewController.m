@@ -7,6 +7,7 @@
 // answers with. Like saves the outfit to Favorites and keeps it on screen; the fresh outfit that comes back is
 // added after the pages already shown.
 #import "OBOutfitScreens.h"
+#import "OBPixelArt.h"
 
 // See it worn: the sheet with the image model's picture of a mannequin wearing the outfit (POST /worn-pictures),
 // a spinner while it is made (up to about a minute), and a note that it is an AI picture and the mannequin
@@ -214,7 +215,11 @@ static UIStackView *OBStack(NSArray *views, BOOL vertical, CGFloat spacing) {
 		[row addObject:b];
 	}
 	if (row.count == 1) [row addObject:[UIView new]];
-	NSMutableArray *views = [NSMutableArray arrayWithObject:OBOutfitLabel(@"What's the vibe today?", 30, YES)];
+	// The theme's shop banner (pixel art) above the question, at its own size (it may overflow the margins).
+	UIImageView *banner = OBArtBanner();
+	[banner.heightAnchor constraintEqualToConstant:OBArtBannerHeight].active = YES;
+	NSMutableArray *views = [NSMutableArray arrayWithObjects:banner,
+			OBOutfitLabel(@"What's the vibe today?", 30, YES), nil];
 	[views addObject:[self buildChosenChip]];
 	for (NSArray *r in rows) [views addObject:OBStack(r, NO, 12)];
 	self.ownVibe = [UITextField new];
@@ -230,6 +235,7 @@ static UIStackView *OBStack(NSArray *views, BOOL vertical, CGFloat spacing) {
 	self.ownVibe.clearButtonMode = UITextFieldViewModeWhileEditing;
 	[self.ownVibe.heightAnchor constraintEqualToConstant:44].active = YES;
 	self.ownVibe.returnKeyType = UIReturnKeyGo;
+	self.ownVibe.keyboardAppearance = OBThemeIsDark() ? UIKeyboardAppearanceDark : UIKeyboardAppearanceLight;
 	self.ownVibe.font = OBSansFont(16, UIFontWeightRegular);
 	self.ownVibe.delegate = self;
 	UIButton *go = OBWideButton(@"Pick", nil);
@@ -544,11 +550,19 @@ static NSString *OBChosenName(OBItem *item) {
 	[self.seeWorn addTarget:self action:@selector(seeWornTapped) forControlEvents:UIControlEventTouchUpInside];
 	UIStackView *bar = OBStack(@[self.seeWorn, self.jacketToggle, self.wear, feedback], YES, 8);
 
+	// The theme's hanger rail (pixel art) across the top, over the pages.
+	UIView *rail = OBArtRail();
+	rail.translatesAutoresizingMaskIntoConstraints = NO;
+	[self.outfitView addSubview:rail];
 	UIStackView *all = OBStack(@[self.pageLabel, self.pages, bar], YES, 6);
 	all.translatesAutoresizingMaskIntoConstraints = NO;
 	[self.outfitView addSubview:all];
 	[NSLayoutConstraint activateConstraints:@[
-		[all.topAnchor constraintEqualToAnchor:self.outfitView.topAnchor constant:6],
+		[rail.topAnchor constraintEqualToAnchor:self.outfitView.topAnchor constant:4],
+		[rail.leadingAnchor constraintEqualToAnchor:self.outfitView.leadingAnchor constant:8],
+		[rail.trailingAnchor constraintEqualToAnchor:self.outfitView.trailingAnchor constant:-8],
+		[rail.heightAnchor constraintEqualToConstant:OBArtRailHeight],
+		[all.topAnchor constraintEqualToAnchor:rail.bottomAnchor constant:2],
 		[all.bottomAnchor constraintEqualToAnchor:self.outfitView.bottomAnchor constant:-8],
 		[all.leadingAnchor constraintEqualToAnchor:self.outfitView.leadingAnchor],
 		[all.trailingAnchor constraintEqualToAnchor:self.outfitView.trailingAnchor],

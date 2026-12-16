@@ -2,6 +2,7 @@
 // with "Deleted shirt" in that piece's place.
 #import "OBPastWearsViewController.h"
 #import "OBMannequinView.h"
+#import "OBPixelArt.h"
 
 @interface OBPastWearsViewController () <UITableViewDataSource, UITableViewDelegate>
 @property (nonatomic, strong) UITableView *table;
@@ -25,7 +26,7 @@
 	self.table.rowHeight = UITableViewAutomaticDimension;
 	self.table.tableFooterView = [UIView new];
 	[self.view addSubview:self.table];
-	self.empty = OBEmptyLabel(@"No wears yet");
+	self.empty = OBEmptySpotLabel(@"No wears yet", @"basket");
 	self.empty.hidden = YES;
 	self.table.backgroundView = self.empty;
 	UIRefreshControl *refresh = [UIRefreshControl new];

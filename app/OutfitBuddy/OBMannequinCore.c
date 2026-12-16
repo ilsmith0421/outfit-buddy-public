@@ -227,15 +227,20 @@ int ob_mannequin_opaque_bounds(const unsigned char *alpha, int w, int h, size_t 
 	return 1;
 }
 
-// The one body every piece is scaled to, in chain units before the whole chain is fitted to its box: shoulders,
-// waist (about 0.83 of the shoulders, as on a person), and the shoes' pair width from the pants' hems, kept
-// between SHOES_MIN and SHOES_MAX of the waist (pants laid flat may spread their legs any way).
-#define BODY_SHOULDER 120.0f
-#define BODY_WAIST 100.0f
-#define SHOES_PER_HEM 0.7f
-#define SHOES_MIN 0.5f
-#define SHOES_MAX 1.0f
-#define SHOES_NO_PANTS 0.8f
+// The one body every piece is scaled to (OB_BODY_... in the header): the waist about 0.83 of the shoulders, as
+// on a person.
+#define BODY_SHOULDER OB_BODY_SHOULDER
+#define BODY_WAIST OB_BODY_WAIST
+
+float ob_mannequin_sane_measure(float measure, float expected) {
+	if (!(expected > 0)) return measure > 0 ? measure : 0;
+	if (!(measure > 0)) return expected;
+	float r = measure / expected;
+	if (r > OB_SIZE_FALLBACK || r < 1 / OB_SIZE_FALLBACK) return expected;
+	if (r > 1 + OB_SIZE_TOLERANCE) return expected * (1 + OB_SIZE_TOLERANCE);
+	if (r < 1 - OB_SIZE_TOLERANCE) return expected * (1 - OB_SIZE_TOLERANCE);
+	return measure;
+}
 
 // The height of the empty gap left for missing pants: a pair of pants of the usual shape.
 #define PANTS_GAP_H 250.0f
@@ -262,6 +267,46 @@ static float row_fill(const unsigned char *alpha, int y, int x0, int x1, size_t 
 	return (float)n;
 }
 
+// The run of opaque pixels in row y through column c (or, when c is see-through, through the nearest opaque
+// pixel within reach columns of it), between x0 and x1, and its centre; 0 when none.
+static float row_run(const unsigned char *alpha, int y, int x0, int x1, int c, int reach, size_t row_bytes,
+		size_t pixel_bytes, unsigned char threshold, float *centre) {
+	const unsigned char *row = alpha + (size_t)y * row_bytes;
+#define OPAQUE(x) ((x) >= x0 && (x) < x1 && row[(size_t)(x) * pixel_bytes] > threshold)
+	int at = -1;
+	for (int d = 0; d <= reach && at < 0; d++) {
+		if (OPAQUE(c - d)) at = c - d;
+		else if (OPAQUE(c + d)) at = c + d;
+	}
+	if (at < 0) return 0;
+	int l = at, r = at;
+	while (OPAQUE(l - 1)) l--;
+	while (OPAQUE(r + 1)) r++;
+#undef OPAQUE
+	if (centre) *centre = (float)(l + r + 1) / 2;
+	return (float)(r - l + 1);
+}
+
+// The median of n values (n at most MEDIAN_ROWS), sorting them in place.
+#define MEDIAN_ROWS 17
+static float median(float *v, int n) {
+	for (int i = 1; i < n; i++)
+		for (int j = i; j > 0 && v[j] < v[j - 1]; j--) {
+			float t = v[j];
+			v[j] = v[j - 1];
+			v[j - 1] = t;
+		}
+	return n > 0 ? v[n / 2] : 0;
+}
+
+// The first row from the top at least min wide (the shoulder line under a hood or hook), in the top 60%.
+static int first_wide_row(const unsigned char *alpha, int y0, int y1, int x0, int x1, float min, size_t row_bytes,
+		size_t pixel_bytes, unsigned char threshold) {
+	for (int y = y0; y < y0 + (y1 - y0) * 6 / 10; y++)
+		if (row_span(alpha, y, x0, x1, row_bytes, pixel_bytes, threshold, NULL) >= min) return y;
+	return y0;
+}
+
 void ob_mannequin_body_measures(int kind, const unsigned char *alpha, int w, int h, size_t row_bytes,
 		size_t pixel_bytes, unsigned char threshold, OBRect opaque, OBChainPiece *p) {
 	p->body_w = p->body_x = p->body_y = p->hem_w = 0;
@@ -272,43 +317,50 @@ void ob_mannequin_body_measures(int kind, const unsigned char *alpha, int w, int
 	if (!alpha || x1 <= x0 || y1 <= y0) return;
 	int rows = y1 - y0;
 	float full = (float)(x1 - x0);
-#define RW(y) row_span(alpha, (y), x0, x1, row_bytes, pixel_bytes, threshold, NULL)
 	if (kind == OB_SHIRT || kind == OB_JACKET) {
-		// The first wide row from the top: past a hood or a hanger hook, at the shoulders (or, with sleeves
-		// laid straight out, at the sleeves' top).
-		float first = full;
-		for (int y = y0; y < y0 + rows * 6 / 10; y++) {
-			float rw = RW(y);
-			if (rw >= full / 2) {
-				first = rw;
-				break;
-			}
-		}
-		// The body under the sleeves: the narrowest row from half to most of the way down. With sleeves out it
-		// is the shoulder width; with arms hanging down it takes them in too, so the narrower of the two wins.
-		float body = full;
-		for (int y = y0 + rows / 2; y < y0 + rows * 85 / 100; y++) {
-			float rw = RW(y);
-			if (rw > 0 && rw < body) body = rw;
-		}
-		p->body_w = first < body ? first : body;
-		// The shoulder line: the first row about that wide, and its centre.
-		p->body_y = (float)y0;
-		for (int y = y0; y < y1; y++) {
+		// The torso under the sleeves: the narrowest run through the middle from 55% to 85% of the way down.
+		// Sleeves laid out are above it; arms hanging down apart from the body are left out of the run. The
+		// middle is the centre of the row 70% down (the arms, if any, on both sides).
+		float mid = (float)(x0 + x1) / 2;
+		row_span(alpha, y0 + rows * 70 / 100, x0, x1, row_bytes, pixel_bytes, threshold, &mid);
+		int reach = (x1 - x0) / 4;
+		float chest = 0, chest_x = mid;
+		for (int y = y0 + rows * 55 / 100; y < y0 + rows * 85 / 100; y++) {
 			float centre;
-			if (row_span(alpha, y, x0, x1, row_bytes, pixel_bytes, threshold, &centre) >= 0.9f * p->body_w) {
-				p->body_y = (float)y;
-				p->body_x = centre;
-				break;
+			float run = row_run(alpha, y, x0, x1, (int)mid, reach, row_bytes, pixel_bytes, threshold, &centre);
+			if (run > 0 && (chest == 0 || run < chest)) {
+				chest = run;
+				chest_x = centre;
 			}
 		}
+		// Checked against the top's length from its shoulder line (found again once the width is settled, so
+		// arms hanging against the body cannot push it down).
+		float sane = chest;
+		int neck = y0;
+		for (int pass = 0; pass < 2; pass++) {
+			neck = first_wide_row(alpha, y0, y1, x0, x1, 0.75f * sane, row_bytes, pixel_bytes, threshold);
+			sane = ob_mannequin_sane_measure(chest, OB_TOP_SHOULDER_PER_LENGTH * (float)(y1 - neck));
+		}
+		p->body_w = sane;
+		p->body_x = chest_x;
+		p->body_y = (float)neck;
 	} else if (kind == OB_PANTS) {
-		p->body_w = row_span(alpha, y0 + rows * 2 / 100, x0, x1, row_bytes, pixel_bytes, threshold, &p->body_x);
-		p->hem_w = row_fill(alpha, y1 - 1 - rows * 2 / 100, x0, x1, row_bytes, pixel_bytes, threshold);
+		// The waist: the median of rows 4% to 12% down, past a tag, a drawstring or a slanted waistband's edge.
+		// The hems: the median opaque width of rows 4% to 12% up from the bottom, past a slanted or folded hem.
+		float waist[MEDIAN_ROWS], centres[MEDIAN_ROWS], hems[MEDIAN_ROWS];
+		for (int i = 0; i < MEDIAN_ROWS; i++) {
+			int dy = rows * (4 + 8 * i / (MEDIAN_ROWS - 1)) / 100;
+			waist[i] = row_span(alpha, y0 + dy, x0, x1, row_bytes, pixel_bytes, threshold, &centres[i]);
+			hems[i] = row_fill(alpha, y1 - 1 - dy, x0, x1, row_bytes, pixel_bytes, threshold);
+		}
+		float measured = median(waist, MEDIAN_ROWS);
+		p->body_x = median(centres, MEDIAN_ROWS);
+		float hip = row_span(alpha, y0 + rows * 20 / 100, x0, x1, row_bytes, pixel_bytes, threshold, NULL);
+		p->body_w = ob_mannequin_sane_measure(measured, OB_PANTS_WAIST_PER_HIP * hip);
+		p->hem_w = median(hems, MEDIAN_ROWS);
 	} else if (kind == OB_SHOES) {
 		p->body_w = full;
 	}
-#undef RW
 }
 
 // The part of piece p that shows, in its image's pixels; 0 when nothing of it shows.
@@ -354,15 +406,21 @@ size_t ob_mannequin_chain(const OBChainPiece pieces[4], OBRect box, OBRect shown
 	// Each piece scaled to the one body, keeping its shape.
 	if (on[OB_SHIRT]) scale[OB_SHIRT] = BODY_SHOULDER / body[OB_SHIRT];
 	if (on[OB_JACKET]) scale[OB_JACKET] = BODY_SHOULDER * OB_CHAIN_JACKET / body[OB_JACKET];
-	if (on[OB_PANTS]) scale[OB_PANTS] = BODY_WAIST / body[OB_PANTS];
+	if (on[OB_PANTS]) {
+		scale[OB_PANTS] = BODY_WAIST / body[OB_PANTS];
+		if (part[OB_PANTS].h * scale[OB_PANTS] > OB_BODY_PANTS_MAX * BODY_WAIST)
+			scale[OB_PANTS] = OB_BODY_PANTS_MAX * BODY_WAIST / part[OB_PANTS].h;
+	}
 	if (on[OB_SHOES]) {
-		float pair = BODY_WAIST * SHOES_NO_PANTS;
+		// The body's pair width, moved toward the pants' hems (both hems' widths, as worn) by at most the
+		// tolerance: pants laid flat may spread, fold or slant their legs any way.
+		float body_pair = BODY_WAIST * OB_BODY_SHOES, pair = body_pair;
 		if (on[OB_PANTS]) {
 			float hem = pieces[OB_PANTS].cutout ? pieces[OB_PANTS].hem_w : 0;
 			if (!(hem > 0) || hem > part[OB_PANTS].w) hem = part[OB_PANTS].w;
-			pair = hem * scale[OB_PANTS] * SHOES_PER_HEM;
-			if (pair < BODY_WAIST * SHOES_MIN) pair = BODY_WAIST * SHOES_MIN;
-			if (pair > BODY_WAIST * SHOES_MAX) pair = BODY_WAIST * SHOES_MAX;
+			pair = hem * scale[OB_PANTS];
+			if (pair < body_pair * (1 - OB_SIZE_TOLERANCE)) pair = body_pair * (1 - OB_SIZE_TOLERANCE);
+			if (pair > body_pair * (1 + OB_SIZE_TOLERANCE)) pair = body_pair * (1 + OB_SIZE_TOLERANCE);
 		}
 		scale[OB_SHOES] = pair / body[OB_SHOES];
 	}

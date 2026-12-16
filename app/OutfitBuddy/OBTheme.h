@@ -1,15 +1,28 @@
 // The app's look: "Lookbook" (concept K1, option B), warm like a fashion magazine. Cream paper background,
 // Georgia serif headings, one rust colour for accents, pill-shaped buttons, small capital-letter captions
 // under photos. Every colour and font lives here, so changing the look later is one file. Built with the
-// iOS 12.4 SDK: no SF Symbols, no system dark mode (the app always runs light), no .rounded system font.
+// iOS 12.4 SDK: no SF Symbols, no system dark mode, no .rounded system font.
+// The colours come from the chosen app theme (OBThemeCore.c): Thrift Shop (the default), Back Room (dark) or
+// Linen. Screens ask for the colours below and never use colours of their own.
 #import <UIKit/UIKit.h>
 
-UIColor *OBPaperColor(void); // the screens' background, cream
-UIColor *OBCardColor(void);  // cards, pill buttons and fields, a lighter cream
+UIColor *OBPaperColor(void); // the screens' background
+UIColor *OBCardColor(void);  // cards, pill buttons and fields
 UIColor *OBInkColor(void);   // text
 UIColor *OBMutedColor(void); // secondary text: notes, captions, counts
 UIColor *OBLineColor(void);  // hairlines and borders
-UIColor *OBRustColor(void);  // the one accent (OBAccentColor returns it)
+UIColor *OBCardLineColor(void); // a card's border
+UIColor *OBRustColor(void);  // the one accent (rust in Thrift Shop; OBAccentColor returns it)
+UIColor *OBOnAccentColor(void);  // words on the accent
+UIColor *OBHighlightColor(void); // a quieter second accent: switches, the refresh spinner
+UIColor *OBWarningColor(void);   // a problem worth seeing: a deleted piece, a warning on the item screen
+
+// The app themes. The chosen one is saved on the phone. OBThemeSelect saves a new choice, sets the bars again
+// (OBThemeApply) and posts OBThemeDidChangeNotification, on which the app builds its screens again.
+extern NSString *const OBThemeDidChangeNotification;
+NSInteger OBThemeCurrent(void); // index into OBThemeCore's themes
+void OBThemeSelect(NSInteger index);
+BOOL OBThemeIsDark(void);
 
 UIFont *OBSerifFont(CGFloat size);       // Georgia: titles and headings
 UIFont *OBSerifItalicFont(CGFloat size); // Georgia italic: notes, quotes, empty states

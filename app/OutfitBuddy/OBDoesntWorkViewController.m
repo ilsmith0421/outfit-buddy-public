@@ -58,7 +58,7 @@ static UIButton *OBChip(NSString *title) {
 
 static void OBChipOn(UIButton *b, BOOL on) {
 	b.backgroundColor = on ? OBAccentColor() : OBCardColor();
-	[b setTitleColor:on ? UIColor.whiteColor : OBAccentColor() forState:UIControlStateNormal];
+	[b setTitleColor:on ? OBOnAccentColor() : OBAccentColor() forState:UIControlStateNormal];
 }
 
 // Lays buttons out in rows of perRow, equal widths.
@@ -168,10 +168,11 @@ static NSArray<UIStackView *> *OBRows(NSArray<UIView *> *views, NSUInteger perRo
 	self.text.layer.cornerRadius = 12;
 	self.text.backgroundColor = OBCardColor();
 	self.text.textColor = OBInkColor();
+	self.text.keyboardAppearance = OBThemeIsDark() ? UIKeyboardAppearanceDark : UIKeyboardAppearanceLight;
 	self.text.delegate = self;
 	[self.text.heightAnchor constraintEqualToConstant:90].active = YES;
 	self.placeholder = OBDWLabel(@"The blue and the green fight...", 17, NO);
-	self.placeholder.textColor = [UIColor colorWithWhite:0.7 alpha:1];
+	self.placeholder.textColor = OBMutedColor();
 	self.placeholder.translatesAutoresizingMaskIntoConstraints = NO;
 	[self.text addSubview:self.placeholder];
 	[self.placeholder.topAnchor constraintEqualToAnchor:self.text.topAnchor constant:8].active = YES;
@@ -214,7 +215,7 @@ static NSArray<UIStackView *> *OBRows(NSArray<UIView *> *views, NSUInteger perRo
 	self.placeholder.hidden = self.text.text.length > 0;
 	NSUInteger len = self.typed.length;
 	self.count.text = len ? [NSString stringWithFormat:@"%lu / %d", (unsigned long)len, OB_TEXT_MAX] : @"";
-	self.count.textColor = len > OB_TEXT_MAX ? UIColor.redColor : UIColor.darkGrayColor;
+	self.count.textColor = len > OB_TEXT_MAX ? OBWarningColor() : OBMutedColor();
 }
 
 - (void)cancel {
@@ -451,6 +452,7 @@ static char OBActionKey;
 		[a addTextFieldWithConfigurationHandler:^(UITextField *field) {
 			field.text = [p[@"text"] isKindOfClass:NSString.class] ? p[@"text"] : @"";
 			field.autocapitalizationType = UITextAutocapitalizationTypeSentences;
+			field.keyboardAppearance = OBThemeIsDark() ? UIKeyboardAppearanceDark : UIKeyboardAppearanceLight;
 		}];
 		[a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
 		[a addAction:[UIAlertAction actionWithTitle:@"Save" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {

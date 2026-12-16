@@ -212,13 +212,17 @@ class Closet:
     def _move_outer_layers(self):
         """Sweatshirts and hoodies are outer layers, so jackets (F39): a shirt whose subkind tag is one of
         OUTER_LAYER_SUBKINDS becomes a jacket, keeping its id and tags. Its also_as "jacket" goes (null):
-        a jacket's also_as may only name the shirt slot. Runs on every open; once moved, nothing matches."""
+        a jacket's also_as may only name the shirt slot. Runs on every open; once moved, nothing matches.
+        A shirt whose kind the user set by hand ("kind" in its hand_tags, F56) stays a shirt."""
         with self.lock:
-            rows = self.conn.execute("SELECT id, tags FROM items WHERE kind = 'shirt'").fetchall()
+            rows = self.conn.execute("SELECT * FROM items WHERE kind = 'shirt'").fetchall()
             with self.conn:
                 for row in rows:
                     tags = json.loads(row["tags"] or "{}")
                     if not isinstance(tags, dict) or tags.get("subkind") not in OUTER_LAYER_SUBKINDS:
+                        continue
+                    hand = json.loads(row["hand_tags"] or "[]") if "hand_tags" in row.keys() else []
+                    if isinstance(hand, list) and "kind" in hand:
                         continue
                     if tags.get(ALSO_AS) == "jacket":
                         tags[ALSO_AS] = None

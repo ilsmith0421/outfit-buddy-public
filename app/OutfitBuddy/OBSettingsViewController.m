@@ -1,7 +1,9 @@
 // Settings: each kind's repeat window (GET/PATCH /settings): how many days after a piece is worn before the
 // picker may pick it again, 0 to 365. A change is sent a moment after the last tap. Below, the closet server's
-// health. A 'Past wears' row opens the list of recent wears, where one can be undone.
+// health. A 'Past wears' row opens the list of recent wears, where one can be undone. A Theme row picks the
+// app theme (Thrift Shop, Back Room, Linen).
 #import "OBScreens.h"
+#import "OBThemeCore.h"
 #import "OBPastWearsViewController.h"
 
 @interface OBSettingsViewController ()
@@ -61,21 +63,36 @@
 	self.server.font = [UIFont systemFontOfSize:15];
 	self.server.textColor = OBMutedColor();
 	UIView *pastWears = [self pastWearsRow];
+	UILabel *themeHeading = OBHeading(@"Theme", 20);
+	UIView *themes = [self themeRow];
 	UIButton *address = OBPillButton(@"Server address", OBPillOutline);
 	[address addTarget:self action:@selector(askAddress) forControlEvents:UIControlEventTouchUpInside];
-	[views addObjectsFromArray:@[self.saved, pastWears, self.server, address]];
+	[views addObjectsFromArray:@[self.saved, pastWears, themeHeading, themes, self.server, address]];
 	UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:views];
 	stack.axis = UILayoutConstraintAxisVertical;
 	stack.spacing = 16;
 	[stack setCustomSpacing:32 afterView:rows.lastObject];
 	[stack setCustomSpacing:24 afterView:pastWears];
+	[stack setCustomSpacing:10 afterView:themeHeading];
+	[stack setCustomSpacing:24 afterView:themes];
 	stack.translatesAutoresizingMaskIntoConstraints = NO;
-	[self.view addSubview:stack];
-	UILayoutGuide *g = self.view.safeAreaLayoutGuide;
+	// In a scroll view: with the Theme row the page can be taller than a small screen.
+	UIScrollView *scroll = [UIScrollView new];
+	scroll.alwaysBounceVertical = YES;
+	scroll.translatesAutoresizingMaskIntoConstraints = NO;
+	[scroll addSubview:stack];
+	[self.view addSubview:scroll];
+	UILayoutGuide *content = scroll.contentLayoutGuide, *frame = scroll.frameLayoutGuide;
 	[NSLayoutConstraint activateConstraints:@[
-		[stack.topAnchor constraintEqualToAnchor:g.topAnchor constant:20],
-		[stack.leadingAnchor constraintEqualToAnchor:g.leadingAnchor constant:20],
-		[stack.trailingAnchor constraintEqualToAnchor:g.trailingAnchor constant:-20],
+		[scroll.topAnchor constraintEqualToAnchor:self.view.topAnchor],
+		[scroll.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
+		[scroll.leadingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.leadingAnchor],
+		[scroll.trailingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.trailingAnchor],
+		[stack.topAnchor constraintEqualToAnchor:content.topAnchor constant:20],
+		[stack.bottomAnchor constraintEqualToAnchor:content.bottomAnchor constant:-20],
+		[stack.leadingAnchor constraintEqualToAnchor:frame.leadingAnchor constant:20],
+		[stack.trailingAnchor constraintEqualToAnchor:frame.trailingAnchor constant:-20],
+		[content.widthAnchor constraintEqualToAnchor:frame.widthAnchor], // scrolls up and down only
 	]];
 }
 
@@ -107,6 +124,29 @@
 	]];
 	[b addTarget:self action:@selector(openPastWears) forControlEvents:UIControlEventTouchUpInside];
 	return b;
+}
+
+// The Theme row: one pill per app theme (OBThemeCore), the chosen one filled. A tap saves the choice on the
+// phone and the app builds its screens again in the new colours (OBThemeSelect), coming back to Settings.
+- (UIView *)themeRow {
+	NSMutableArray *pills = [NSMutableArray array];
+	for (int i = 0; i < ob_theme_count(); i++) {
+		BOOL chosen = i == OBThemeCurrent();
+		UIButton *b = OBPillButton(@(ob_theme_at(i)->title), chosen ? OBPillFilled : OBPillPlain);
+		b.tag = i;
+		b.accessibilityLabel = [NSString stringWithFormat:@"%s theme", ob_theme_at(i)->title];
+		if (chosen) b.accessibilityTraits |= UIAccessibilityTraitSelected;
+		[b addTarget:self action:@selector(pickTheme:) forControlEvents:UIControlEventTouchUpInside];
+		[pills addObject:b];
+	}
+	UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:pills];
+	row.distribution = UIStackViewDistributionFillEqually;
+	row.spacing = 8;
+	return row;
+}
+
+- (void)pickTheme:(UIButton *)b {
+	OBThemeSelect(b.tag);
 }
 
 - (void)askAddress {

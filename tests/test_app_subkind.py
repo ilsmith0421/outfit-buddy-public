@@ -63,7 +63,7 @@ class SubkindSourceTest(unittest.TestCase):
 
     def test_item_screen_shows_it_under_the_title(self):
         load = method(self.item, "- (void)viewDidLoad {")
-        self.assertIn("@[\n\t\tself.subkindButton, ", load, "first on the screen, under the title")
+        self.assertIn("@[\n\t\tself.kindButton, self.subkindButton, ", load, "under the title and its kind (F57)")
         self.assertIn("[[OBClient shared] subkinds:", load)
         self.assertIn("[self showSubkind]", method(self.item, "- (void)show {"))
         show = method(self.item, "- (void)showSubkind {")
@@ -71,12 +71,13 @@ class SubkindSourceTest(unittest.TestCase):
         self.assertIn("cachedSubkinds", show)
 
     def test_picks_from_the_kinds_list(self):
+        """F59: the tap opens the full-screen subkind picker (tests/test_type_search.py); a pick (nil for Not
+        set) is saved as before."""
         tap = method(self.item, "- (void)subkindTapped:(UIButton *)b {")
         self.assertIn("[[OBClient shared] subkinds:", tap)
         self.assertIn("lists[self.item.kind", tap)
-        self.assertIn("for (NSString *word in words)", tap)
-        self.assertIn("[self saveSubkind:word]", tap)
-        self.assertIn("[self saveSubkind:nil]", tap, "Not set clears it")
+        self.assertIn("subkinds:words current:self.item.subkind", tap)
+        self.assertIn("[weak saveSubkind:word]", tap)
 
     def test_saved_by_patch_as_a_hand_set_tag(self):
         save = method(self.item, "- (void)saveSubkind:(NSString *)word {")

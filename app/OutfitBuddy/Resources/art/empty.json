@@ -1,0 +1,22 @@
+{
+  "piece": "empty",
+  "pixel_pt": 2,
+  "size_pt": [
+    128,
+    128
+  ],
+  "resizing": "none",
+  "spots": [
+    "hanger",
+    "shirts",
+    "shoebox",
+    "basket",
+    "magnifier"
+  ],
+  "themes": [
+    "thrift",
+    "backroom",
+    "linen"
+  ],
+  "files": "empty_<spot>_<theme>@2x.png, empty_<spot>_<theme>@3x.png"
+}

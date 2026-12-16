@@ -24,7 +24,7 @@ class DeleteItemSourceTest(unittest.TestCase):
 
     def test_button_asks_first(self):
         self.assertIn('@"Delete item"', self.item)
-        self.assertIn("UIColor.redColor", self.item)
+        self.assertIn("[b setTitleColor:OBWarningColor() forState:UIControlStateNormal];", self.item)  # F60
         self.assertIn('@"Its photo and tags are gone for good. To just hide it, retire it."', self.item)
         self.assertIn('actionWithTitle:@"Delete" style:UIAlertActionStyleDestructive', self.item)
         self.assertIn('actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil', self.item)
@@ -48,8 +48,9 @@ class DeleteItemSourceTest(unittest.TestCase):
         self.assertIn("[self regroup]", body)
         self.assertNotIn("reload]", body)
 
-    def test_wrong_kind_hint_says_delete(self):
-        self.assertIn("delete it and add it again", self.item)
+    def test_wrong_kind_hint_says_change_the_kind(self):
+        # F57 replaced "delete it and add it again": the kind is changed on the item screen.
+        self.assertIn("tap the kind at the top to change it", self.item)
         self.assertNotIn("retire it and add it again", self.item)
 
 

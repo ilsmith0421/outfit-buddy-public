@@ -28,7 +28,7 @@ An item is one piece of clothing with one photo of the user wearing it.
 | `has_cutout` | `true` when the item has a cut-out (see [Cut-outs](#cut-outs)), else `false` |
 | `tags` | a JSON object; filled by Claude after upload, or by the user (warmth, colors, ...) |
 | `tagged_by` | null = never tagged, `"claude"`, or `"user"` once the user changed any tag with PATCH; only the keys in `hand_tags` are protected from Claude now, not all tags |
-| `hand_tags` | list of the tag keys the user set by hand (his hand-set tags); a Retag never replaces them; `[]` for none |
+| `hand_tags` | list of the tag keys the user set by hand (his hand-set tags); a Retag never replaces them; `[]` for none. `"kind"` is in it once the user set the kind by PATCH: then no Retag, Regrade or sweatshirt move changes the kind; PATCH `{"kind": null}` takes it out again |
 | `tag_status` | null, `"tagging"` while Claude looks at the photo, `"tagged"`, `"failed"` |
 | `tag_error` | why the last tagging failed, else null |
 | `status` | `available`, `laundry`, `unavailable` (stained, lent out) or `retired` (hidden, kept) |
@@ -88,7 +88,8 @@ curl -H 'Content-Type: image/jpeg' --data-binary @photo.jpg 'http://127.0.0.1:87
 The item is saved with `kind` `unknown` (its photo name starts with `item-`). Tagging then sets `kind` to
 what Claude sees (`tags.kind`), and the item is a normal item. If Claude cannot tell (it replies `unknown`),
 or tagging fails or is off, the item stays `unknown`. A Retag of an `unknown` item can still name it. Tagging
-never changes a kind that is already `shirt`, `pants`, `shoes`, `jacket`, `belt` or `watch`, with one exception: when Claude names a sweatshirt or hoodie (subkind `sweatshirt` or `hoodie`) for an item of kind `shirt`, tagging (upload or Retag) moves it to kind `jacket`, because a sweatshirt or hoodie is a layer worn over a shirt. The user's own hand-set subkind wins: a shirt they set to `sweater` stays a shirt. A moved item's `also_as` `jacket` is cleared, since a jacket's `also_as` may only name the shirt slot. The user can also set the kind by PATCH.
+never changes a kind that is already `shirt`, `pants`, `shoes`, `jacket`, `belt` or `watch`, with one exception: when Claude names a sweatshirt or hoodie (subkind `sweatshirt` or `hoodie`) for an item of kind `shirt`, tagging (upload or Retag) moves it to kind `jacket`, because a sweatshirt or hoodie is a layer worn over a shirt. The user's own hand-set subkind wins: a shirt they set to `sweater` stays a shirt. A moved item's `also_as` `jacket` is cleared, since a jacket's `also_as` may only name the shirt slot. The user can also set the kind by PATCH. A kind the user set that way is kept (F56): it goes into `hand_tags` as `"kind"`, and a Retag,
+a Regrade and the sweatshirt move never change it, so the sweatshirt move does not apply to it (see PATCH /items/ID).
 
 ### GET /items
 
@@ -123,12 +124,25 @@ One item (as above), or 404.
 Changes `tags`, `hand_tags`, `status` and/or `kind`; nothing else can be changed. `tags` **replaces** the whole tags object, so
 send all of it. Answers 200 with the changed item.
 
-`kind` is one of `shirt`, `pants`, `shoes`, `jacket`, `belt` or `watch`; not `unknown` and not `auto`. It changes the kind only: no tags,
+`kind` is one of `shirt`, `pants`, `shoes`, `jacket`, `belt` or `watch`, or `null` (gives the kind back to Claude, see below); not `unknown` and not `auto`. It changes the kind only: no tags,
 and `tagged_by` stays as it was. Use it to name an item that tagging left `unknown`, or to fix a wrong kind. It may be
 sent with `tags` and/or `status`.
 
+A PATCH that sends `kind` adds `"kind"` to `hand_tags` (his hand-set kind). If the new `tags` object has a `kind` key, it is set
+to the new kind too, also when `tags` is sent in the same PATCH. `"kind"` stays in `hand_tags` when the tags object has no `kind`
+key, and a later tags-only PATCH keeps it. While `"kind"` is in `hand_tags`, Claude's reply cannot change the kind (see Tagging).
+
 ```json
 {"kind": "shirt"}
+```
+
+Giving the kind back (F62): `"kind": null` takes `"kind"` out of `hand_tags`, so the next Retag, Regrade or sweatshirt move may
+change the kind again. The kind itself does not change, and the other hand-set tags stay. It may be sent with `tags` and/or
+`status`; it wins over a `kind` tag in the tags sent beside it (that tag does not make the kind his, and is saved as the item's kind). On an item whose kind
+Claude named, it changes nothing.
+
+```json
+{"kind": null}
 ```
 
 Sending `tags` sets `tagged_by` to `"user"`, `tag_status` to `"tagged"` and clears `tag_error`. A status-only
@@ -368,7 +382,7 @@ Claude returns these tag keys:
 
 | Key | Meaning |
 |---|---|
-| `kind` | what Claude sees in the photo: `shirt`, `pants`, `shoes` or `jacket`, or `unknown` when it cannot tell (asked only for a `kind=auto` item). If it differs from the item's kind, the photo may have been uploaded under the wrong kind; for an `unknown` item it becomes the item's kind. For a sweatshirt or hoodie reply naming `shirt` or `jacket`, on a `shirt` or `jacket` item, the saved `kind` is `jacket` whatever Claude said (see Tagging above). |
+| `kind` | what Claude sees in the photo: `shirt`, `pants`, `shoes` or `jacket`, or `unknown` when it cannot tell (asked only for a `kind=auto` item). If it differs from the item's kind, the photo may have been uploaded under the wrong kind; for an `unknown` item it becomes the item's kind. For a sweatshirt or hoodie reply naming `shirt` or `jacket`, on a `shirt` or `jacket` item, the saved `kind` is `jacket` whatever Claude said (see Tagging above). When `"kind"` is in `hand_tags` (the user set the kind by hand), the saved `kind` is that kind whatever kind Claude names, with no error (a word that is no kind is still sent back once); the tagging prompt says the kind is fixed. |
 | `main_color` | lower-case words, e.g. `navy` |
 | `accent_colors` | list of lower-case colors; may be empty |
 | `neutral` | `true` or `false` |
@@ -389,7 +403,7 @@ Claude returns these tag keys:
 | `needs_undershirt` | `true` when it is see-through or thin enough to want a shirt under it, else `false` |
 | `damage` | list of the damage Claude can see on the piece in the photo or close-ups: `stain`, `hole`, `tear`, `frayed`, `pilling`, `missing-button`, `broken-zipper`, `scuffed`, `worn-sole` or `other`; `[]` for none. Only damage it can see, never a guess. Wear made on purpose (washed, faded, distressed, ripped jeans, a raw hem) is a style, not damage: it goes in `style`, and a damage word `faded`, `washed` or `distressed` is refused. A reply without the key counts as `[]`. Words are lower-cased, repeats dropped, and spaces or underscores become hyphens (`missing button` becomes `missing-button`) |
 | `also_as` | `"jacket"` on a shirt that also works open as a layer over another shirt (an overshirt, a flannel, an open button-up, a shacket); `"shirt"` on a jacket that also works on its own as the shirt (a light cardigan, an overshirt); `null` otherwise. A reply without the key, or a value the kind cannot take, reads as `null`. A word other than `shirt`, `jacket`, `none` or `null` makes Claude be asked again |
-| `subkind` | what sort of piece it is within its kind, one word from the item's kind's list (GET /kinds), or `"other"` when none fits; `null` for a belt or watch. It is checked against the item's kind (Claude's kind for a `kind=auto` item); a word that kind does not list reads as `"other"`, and a reply without the key as `null`. Spaces become hyphens. Exception: `sweatshirt` or `hoodie` on a `shirt` or `jacket` item, when Claude's `kind` is `shirt` or `jacket`, is checked against `jacket` and kept, not read as `"other"` |
+| `subkind` | what sort of piece it is within its kind, one word from the item's kind's list (GET /kinds), or `"other"` when none fits; `null` for a belt or watch. It is checked against the item's kind (Claude's kind for a `kind=auto` item); a word that kind does not list reads as `"other"`, and a reply without the key as `null`. Spaces become hyphens. Exception: `sweatshirt` or `hoodie` on a `shirt` or `jacket` item, when Claude's `kind` is `shirt` or `jacket`, is checked against `jacket` and kept, not read as `"other"`. When `"kind"` is in `hand_tags`, it is checked against that kind, whatever Claude's `kind` says. The prompt tells close words apart (a sweatshirt, fleece-backed with ribbed cuffs and hem, is a jacket; a lighter crewneck knit is a `crewneck` or `long-sleeve-tee`, a shirt). |
 | `cut` | how the piece is made to sit, apart from `fit` (how it fits the user): `slim`, `regular`, `relaxed`, `oversized` or `athletic` for a shirt, pants or jacket; `sleek`, `chunky` or `regular` for shoes; `null` for a belt or watch. Checked against the item's kind like `subkind`; a word that kind does not take, or a reply without the key, reads as `null` |
 | `style` | list of the styles it belongs to: `athletic`, `casual`, `streetwear`, `preppy`, `classic`, `workwear`, `outdoor`, `smart-casual`, `dressy`, `formal`, or other plain words; `[]` for none or a reply without the key. Lower-cased, spaces become hyphens (`smart casual` is `smart-casual`), repeats dropped; at most 10 words of at most 30 characters. The worn-look words `faded`, `washed` and `distressed` are styles too (see `damage`) |
 
@@ -438,7 +452,8 @@ Runs tagging again in the background. Answers **202** with the item (`tag_status
 A retag while one is already running for that item does not start a second one. 404 for no such item.
 
 The keys in `hand_tags` stay as the user set them, and so does `flags` (any key Claude does not give stays too). Claude
-replaces the other keys and fills in the missing ones. `tagged_by` stays `"user"` once it is set. Items the user edited
+replaces the other keys and fills in the missing ones. A kind the user set by hand (`"kind"` in `hand_tags`) stays too: the item's
+kind does not change, and Claude's `kind` is ignored. `tagged_by` stays `"user"` once it is set. Items the user edited
 before `hand_tags` existed have all their tags at that time counted as hand-set (done on server start).
 
 ```
@@ -450,7 +465,8 @@ curl -X POST http://127.0.0.1:8791/items/1/retag
 Retags a whole kind in the background. The body is `{"kind": "shirt"}`; `kind` is one of `shirt`, `pants`,
 `shoes`, `jacket`, `belt` or `watch`. Every item of that kind is queued except retired ones, one tagging run per
 item, at most 2 at once, as with uploads. An item already being tagged is not started twice. Hand-set tags and
-`flags` stay, as with the per-item retag.
+`flags` stay, as with the per-item retag. A kind the user set by hand stays too: a Regrade never moves that item to another kind,
+even when Claude names it differently.
 
 Answers **202** with `{"kind": "shirt", "queued": [1, 2], "items": [...]}`; each item has `tag_status` `"tagging"`.
 A kind with no items answers 202 with `"queued": []`. 400 when `kind` is missing or not one of those, or the body
@@ -466,16 +482,25 @@ The kinds an item may have, each kind's subkinds, each kind's cuts and the style
 copy the lists. Each subkind list ends in `"other"`; a belt and a watch have no subkinds and no cuts (`[]`).
 `"styles"` are the usual style words; the `style` tag may hold other plain words too.
 
+F58 added more words per kind; every word used before stays, so saved items keep theirs, and the new words come after the old ones.
+
 ```json
 {"kinds": ["shirt", "pants", "shoes", "jacket", "belt", "watch"],
  "subkinds": {"shirt": ["t-shirt", "v-neck", "long-sleeve-tee", "henley", "polo", "button-down", "oxford", "flannel",
-                        "dress-shirt", "tank-top", "sweater", "other"],
+                        "dress-shirt", "tank-top", "sweater", "crewneck", "quarter-zip", "mock-neck", "turtleneck",
+                        "rugby", "camp-collar", "linen-shirt", "chambray", "graphic-tee", "pocket-tee", "muscle-tee",
+                        "jersey", "other"],
               "pants": ["jeans", "chinos", "dress-pants", "joggers", "sweatpants", "shorts", "cargo", "corduroys",
-                        "other"],
+                        "trousers", "pleated-trousers", "khakis", "linen-pants", "track-pants", "carpenter",
+                        "cargo-shorts", "chino-shorts", "athletic-shorts", "swim-trunks", "other"],
               "shoes": ["sneakers", "running-shoes", "boots", "chelsea-boots", "dress-shoes", "loafers", "sandals",
-                        "slip-ons", "other"],
+                        "slip-ons", "trainers", "high-tops", "derby", "oxford-shoes", "brogues", "boat-shoes",
+                        "hiking-boots", "work-boots", "desert-boots", "slides", "other"],
               "jacket": ["denim-jacket", "bomber", "blazer", "rain-jacket", "puffer", "fleece", "parka",
-                         "leather-jacket", "overshirt", "cardigan", "coat", "sweatshirt", "hoodie", "other"],
+                         "leather-jacket", "overshirt", "cardigan", "coat", "sweatshirt", "hoodie", "windbreaker",
+                         "varsity", "field-jacket", "chore-coat", "harrington", "trucker", "quilted", "vest",
+                         "puffer-vest", "peacoat", "trench", "topcoat", "anorak", "softshell", "shacket",
+                         "track-jacket", "other"],
               "belt": [], "watch": []},
  "cuts": {"shirt": ["slim", "regular", "relaxed", "oversized", "athletic"],
           "pants": ["slim", "regular", "relaxed", "oversized", "athletic"],
@@ -587,20 +612,44 @@ deciding which bad fits stay in.
 
 Checking: every pick (the main one and the alternates) is checked by `rules.py` (ids, kind, availability,
 same as last, the 14-day full repeat, the per-kind repeat window, warmth, rain shoes, never-pair) and by the
-jacket rule. A belt or watch is checked like a jacket: it must be an item of its own kind, available, and outside its kind's repeat window. The full-outfit repeat checks (same as last, 14-day full repeat) compare only shirt, pants, shoes and jacket, so adding or swapping a belt or watch does not make a worn outfit new. If any pick (main or alternate) breaks a rule, or fewer than 3 different valid outfits came back,
+jacket rule, the dress shoes rule and the belt rule. A belt or watch is checked like a jacket: it must be an item of its own kind, available, and outside its kind's repeat window. The full-outfit repeat checks (same as last, 14-day full repeat) compare only shirt, pants, shoes and jacket, so adding or swapping a belt or watch does not make a worn outfit new.
+
+Dress shoes (`dress_shoes`): when the vibe's formality range tops out at 5 or below (laid-back 3-5, lounge 1-3, outdoors 2-5, gym and athletic 1-2, hike 1-4, or the user's own words that name one of these), an outfit's shoes count as dress shoes when their subkind tag is `dress-shoes`, or their formality is above the range's top. Such an outfit breaks the rule, e.g. `shoes 78 are dress shoes: laid-back wants formality 3-5, so pick shoes in that range`. The shoes the user chose ("with") are exempt, and so is a closet with no available shoes in the range (not dress shoes, not below the range) that can be worn today, so a pick still gets an outfit. Casual (1-6), dressier vibes, and own words that name no formality keep dress shoes allowed.
+
+Belt (`needs_belt`): when the outfit's pants have belt loops (subkind tag `jeans`, `chinos`, `dress-pants`, `trousers`, `pleated-trousers`, `khakis`, `cargo`, `corduroys`, `carpenter`, `cargo-shorts` or `chino-shorts`) and the closet has an available belt that can be worn today, `belt` must not be null; an outfit without one breaks the rule and goes back to Claude like the other broken rules, e.g. `pants 5 are jeans, which have belt loops: add a belt that goes with the shoes`. Pants the user chose ("with") are not exempt: chosen belt-loop pants still need a belt. No belt is required with joggers, sweatpants, track-pants, athletic-shorts, swim-trunks, plain shorts, linen-pants or untagged pants, nor when the closet has no usable belt (none available, or none that can be worn today), so a pick still gets an outfit. The prompt says the belt is required with such pants. The watch stays optional.
+
+If any pick (main or alternate) breaks a rule, or fewer than 3 different valid outfits came back,
 the broken rules (or "not enough different outfits") go back to Claude, up to 2 more times. Then:
 
 - Claude's first valid main pick (from any try) is shown;
 - else the best valid outfit seen (the one whose pieces were not worn for the longest).
 
+Optional rules (`soft_rules`): the prompt also holds the optional fashion rules 11-17 of `docs/fashion-rules.md` (color
+wheel pairings, the 60-30-10 split, one statement piece, light and dark contrast for skin tone, mixed textures, seasonal
+palettes, the third piece), asked as "weigh each of these". The server does not check them and never sends a pick back
+for breaking one. Claude marks each optional rule for every outfit (the main one and each alternate) in the outfit's
+`soft_rules` key of its reply. If an outfit to be shown is missing a mark (or has a "not met" with no reason), the
+server asks Claude again, like a broken rule, within the same retry limit (up to 2 more times; the retry prompt has a
+line like `- (shirt 2, pants 4, shoes 7): no mark (or a "not met" with no reason) for optional rule 14`). After the retries the outfit is shown anyway with the marks it has. A missing mark is
+never an error and never a 422, but it can raise `tries`. Marks are not saved with the outfit: they are only in this
+answer.
+
 Variety (three directions): the prompt asks for the main pick and the 2 alternates to be three clearly different
-looks within the vibe's formality: e.g. one dressed up with dress shoes, one everyday with sneakers, one relaxed
+looks within the vibe's formality: e.g. one dressed up with the dressiest shoes in the vibe's range (dress shoes only when the range allows them), one everyday with sneakers, one relaxed
 with a tee. The server checks the set, and each rule applies only when the closet has the pieces for it:
 
 - no two outfits with the same shoes, when there are enough available shoes in the vibe's formality range that
   can be worn today;
 - the three shirts are not all the same subkind tag (e.g. three button-downs), when a shirt of another subkind is
-  available in range and can be worn today.
+  available in range and can be worn today;
+- for a vibe whose formality range starts at 4 or below (casual, laid-back, lounge, outdoors, school, night out, or
+  own words that map to one), at least one of the three shirts is a tee (t-shirt, v-neck, long-sleeve-tee), when
+  a tee in range can be worn today.
+
+Relaxed vibes (B14), checked on each outfit like a broken rule: a piece above the vibe's formality top is sent back
+when the closet has one in range for that slot (untagged formality counts as in range), and a vibe topping out at 5
+or below (laid-back, lounge, outdoors) takes no button-down, oxford or dress shirt when another shirt in range can be
+worn; its dressed-up look is "the dressiest pieces in range".
 
 The user's chosen pieces ("with") are exempt. Shirts with no subkind or "other" are not compared. A set that breaks
 this goes back to Claude like broken rules, with a line `- the 3 outfits together: ...`.
@@ -619,8 +668,9 @@ A 200 answer:
 ```json
 {"id": 12, "vibe": "church", "with": [3, 14], "outfit": {"shirt": 3, "pants": 5, "shoes": 9, "jacket": 14, "belt": null, "watch": null},
  "why": "The navy shirt you haven't worn yet goes with ...",
+ "soft_rules": [{"rule": 11, "mark": "met", "reason": null}, {"rule": 14, "mark": "cant_tell", "reason": "no skin tone stored"}, {"rule": 17, "mark": "not_met", "reason": "no jacket"}],
  "pieces": {"shirt": {...item...}, "pants": {...}, "shoes": {...}, "jacket": {...}},
- "alternates": [{"id": 13, "outfit": {...}, "why": "...", "pieces": {...}}],
+ "alternates": [{"id": 13, "outfit": {...}, "why": "...", "soft_rules": [...], "pieces": {...}}],
  "weather": {"high": 58, "low": 36, "feels_like": 47, "rain_chance": 10, "warmth": [3, 5], "rain": false, "layer": true, "notes": ["..."]},
  "tries": 1}
 ```
@@ -628,6 +678,10 @@ A 200 answer:
 - `pieces` are full items (with `photo_url`) for each kind present. `jacket` is null, and missing from
   `pieces`, when there is none.
 - `outfit` has `belt` and `watch` keys too, null for now (the picker starts choosing them in a later task). Outfits saved before still load without them.
+- `soft_rules` (on the main outfit and on each alternate) lists Claude's marks for the optional rules 11-17, in rule
+  order, marked rules only; a rule Claude never marked is left out, so the list can be empty. `mark` is `met`,
+  `not_met` or `cant_tell`; `reason` is a short reason or null. Rule 14 is usually `cant_tell`, because the user's skin
+  tone is not stored. The server only checks that each rule has a mark, not what the mark says.
 - `weather` is null when there is no forecast.
 - `tries` is how many picks Claude was asked for (1 to 6; see Fit and print).
 - `with` lists the chosen pieces (`[]` with none). The saved outfit keeps `with`, only when there were chosen pieces.

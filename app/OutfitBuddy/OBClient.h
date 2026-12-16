@@ -71,6 +71,9 @@ extern NSString *const OBOutfitWithPieceNotification;
 - (void)addItemOfKind:(NSString *)kind jpeg:(NSData *)jpeg done:(void (^)(OBItem *item, NSError *error))done;
 // PATCH /items/ID with {"status": ...} and/or {"tags": {...}}.
 - (void)changeItem:(long)itemID fields:(NSDictionary *)fields done:(void (^)(OBItem *item, NSError *error))done;
+// PATCH /items/ID {"kind": kind}: The user sets the item's kind by hand ("shirt" for a jacket that is a shirt). The
+// kind is his from then on (server F56: a Retag keeps it); the server clears a subkind or cut the new kind lacks.
+- (void)changeKindOfItem:(long)itemID to:(NSString *)kind done:(void (^)(OBItem *item, NSError *error))done;
 - (void)retagItem:(long)itemID done:(void (^)(OBItem *item, NSError *error))done;
 // Regrade: POST /items/retag {"kind": kind} tags every item of that kind again (not retired ones; hand-set
 // tags kept). done gets the items it queued, each with tag_status "tagging".
@@ -78,6 +81,11 @@ extern NSString *const OBOutfitWithPieceNotification;
 // DELETE /items/ID: the item and its photo are gone for good (past wears keep its id). On success it posts
 // OBItemDeletedNotification before done runs.
 - (void)deleteItem:(long)itemID done:(void (^)(NSError *error))done;
+// A rule the user makes on the Rules screen, with no outfit rated: POST /rules/confirm {"type": "note", "text"}
+// (at most 300 characters, OB_NOTE_MAX) or {"type": "never_pair", "items": [first, second]}. done gets the
+// server's answer ({"type", "rule": {...}}; an existing never-pair has "already": true).
+- (void)addNoteRule:(NSString *)text done:(void (^)(NSDictionary *answer, NSError *error))done;
+- (void)addNeverPair:(long)first with:(long)second done:(void (^)(NSDictionary *answer, NSError *error))done;
 - (void)wearsInLastDays:(long)days done:(void (^)(NSArray<NSDictionary *> *wears, NSError *error))done;
 // DELETE /wears/ID: undoes a wear (the id POST /wears returned), as if it was never worn.
 - (void)deleteWear:(long)wearID done:(void (^)(NSError *error))done;

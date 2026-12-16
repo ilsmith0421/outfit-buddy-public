@@ -1,0 +1,22 @@
+{
+  "piece": "frame",
+  "pixel_pt": 2,
+  "size_pt": [
+    52,
+    52
+  ],
+  "cap_insets_pt": {
+    "top": 18,
+    "left": 18,
+    "bottom": 18,
+    "right": 18
+  },
+  "outset_pt": 6,
+  "resizing": "tile",
+  "themes": [
+    "thrift",
+    "backroom",
+    "linen"
+  ],
+  "files": "frame_<theme>@2x.png, frame_<theme>@3x.png"
+}

@@ -51,7 +51,7 @@ class TagsTest(ServerCase):
         self.assertTrue(all(i["kind"] == "unknown" for i in unknown))
         self.assertNotIn(item["id"], [i["id"] for i in self.c.call("GET", "/items?kind=shirt")[1]])
 
-        for bad in ("unknown", "auto", "hat", None):
+        for bad in ("unknown", "auto", "hat"):  # null is allowed since F62: it gives a hand-set kind back
             self.assertEqual(self.c.call("PATCH", "/items/%d" % item["id"], {"kind": bad})[0], 400, bad)
         status, out = self.c.call("PATCH", "/items/%d" % item["id"], {"kind": "shoes", "status": "laundry"})
         self.assertEqual((status, out["kind"], out["status"]), (200, "shoes", "laundry"))

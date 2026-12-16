@@ -5,6 +5,7 @@
 // opens the item screen with the whole photo. The look chosen is kept on the phone and shared by every card.
 #import "OBOutfitScreens.h"
 #import "OBMannequinView.h"
+#import "OBPixelArt.h"
 
 static NSString *const OBCollageKey = @"OBOutfitCollage";
 static NSString *const OBLookChangedNotification = @"OBOutfitLookChanged";
@@ -170,6 +171,9 @@ static UILabel *OBTextLabel(NSString *text, CGFloat size, UIColor *color) {
 		w.numberOfLines = 0;
 		[inside addArrangedSubview:w];
 	}
+	// The collage card hangs in the theme's wood frame (pixel art), outside its edge so it covers none of the
+	// photos; in the mannequin look the mannequin wears the frame instead (OBMannequinView).
+	if (collage) OBArtFrameAround(card, 12);
 	[self.stack addArrangedSubview:card];
 }
 

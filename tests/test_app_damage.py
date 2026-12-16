@@ -61,7 +61,7 @@ class DamageSourceTest(unittest.TestCase):
 
     def test_grid_marks_a_damaged_photo(self):
         self.assertIn("@property (nonatomic, strong) UIView *damageDot;", self.closet)
-        self.assertIn("UIColor.redColor", self.closet)
+        self.assertIn("self.damageDot.backgroundColor = OBWarningColor();", self.closet)  # F60: the theme's warning
         damaged = method(self.closet, "static BOOL OBIsDamaged(OBItem *it) {")
         self.assertIn('it.tags[@"damage"]', damaged)
         self.assertIn("count] > 0", damaged)

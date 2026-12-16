@@ -449,7 +449,7 @@ class TaggingTest(unittest.TestCase):
             self.assertIn("subkind", out["error"])
         # A kind change clears a subkind the new kind does not list, and keeps "other" where it is listed.
         status, moved = self.c.call("PATCH", "/items/%d" % item["id"], {"kind": "jacket"})
-        self.assertEqual((status, moved["tags"]["subkind"], moved["hand_tags"]), (200, None, []), moved)
+        self.assertEqual((status, moved["tags"]["subkind"], moved["hand_tags"]), (200, None, ["kind"]), moved)
         self.steps({"reply": json.dumps(dict(GOOD, kind="jacket", subkind="bomber"))})
         self.assertEqual(self.c.call("POST", "/items/%d/retag" % item["id"])[0], 202)
         moved = self.settled(item["id"])
